@@ -24,6 +24,7 @@ import { useUserProfileStore } from '../stores/userProfileStore'
 import { messageTimeline } from '../../../shared/projectActivity.js'
 import { notificationService } from '../notifications'
 import { badgeService } from './badgeService'
+import { isChannelFollowingLatest } from '../utils/chatScrollUtils'
 
 function purgePrivateLeaveReports() {
   const state = useChatStore.getState()
@@ -408,7 +409,15 @@ export function connectSocket() {
         message,
         message.workspaceId || useWorkspaceStore.getState().activeWorkspaceId,
       ) === 'activity'
-      if (!isProjectActivity && activeChannelId === channelId && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      const hasExistingUnreads = (useChannelStore.getState().unreads?.[channelId] || 0) > 0
+      if (
+        !hasExistingUnreads &&
+        !isProjectActivity &&
+        activeChannelId === channelId &&
+        isChannelFollowingLatest(channelId) &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible'
+      ) {
         socket.emit('message:read', { messageId: message._id, channelId })
         const channels = useChannelStore.getState().channels
         const channel = channels.find((c) => c._id === channelId)

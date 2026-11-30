@@ -723,13 +723,14 @@ export async function initializeSocket(httpServer, corsOptions) {
     // ─── Window Focus Tracking (for notification suppression) ─────────
     // Client reports which channelId is currently visible so the
     // notification engine can skip push when user is already viewing that chat.
-    socket.on(SOCKET_EVENTS.WINDOW_FOCUS, async ({ channelId }) => {
+    socket.on(SOCKET_EVENTS.WINDOW_FOCUS, async ({ channelId, atBottom }) => {
       if (await isSocketRateLimited(socket.id)) return;
       if (!channelId) return;
 
       try {
         const cid = String(channelId);
         socket.activeChannelId = cid;
+        socket.activeChannelAtBottom = atBottom !== false;
         await userRepository.update(userId, {
           'chatPreferences.activeWindowChannel': cid,
         });
@@ -743,6 +744,7 @@ export async function initializeSocket(httpServer, corsOptions) {
 
       try {
         socket.activeChannelId = null;
+        socket.activeChannelAtBottom = true;
         await userRepository.update(userId, {
           'chatPreferences.activeWindowChannel': null,
         });

@@ -9,11 +9,13 @@ import {
 } from "react";
 import { useChatStore } from "../../stores/chatStore";
 import { useChannelStore } from "../../stores/channelStore";
+import { useAuthStore } from "../../stores/authStore";
+import { conversationPresence } from "../../services/conversationPresence";
 import MessageItem from "./MessageItem";
 import AutoActivityMessage from "./AutoActivityMessage";
 import { getHuddleTimeline } from "../huddles/huddleTimeline";
 import ForwardMessageModal from "./ForwardMessageModal";
-import { MessageCircle, ChevronDown, Forward } from "lucide-react";
+import { MessageCircle, ChevronDown, Forward, ArrowUp, X } from "lucide-react";
 import { Virtuoso } from "react-virtuoso";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getChannelPath, getDMPath } from "../../utils/chatRoutes";
@@ -22,7 +24,12 @@ import {
   getVirtuosoMessageKey,
   measureMessageItem,
 } from "../../utils/virtuosoMessageIndex";
-import { AT_BOTTOM_THRESHOLD } from "../../utils/chatScrollUtils";
+import {
+  AT_BOTTOM_THRESHOLD,
+  SCROLL_STATE,
+  formatUnreadDividerLabel,
+  getSavedScrollPosition,
+} from "../../utils/chatScrollUtils";
 import { useChatScrollManager } from "../../hooks/useChatScrollManager";
 
 // Stable component types keep Virtuoso's measured spacers mounted on rerenders.
@@ -69,21 +76,62 @@ export default function MessageList({
   const scrollToLatestRequest = useChatStore(
     (s) => s.scrollToLatestRequestByChannel?.[channelId] || 0,
   );
+  const scrollToUnreadRequest = useChatStore(
+    (s) => s.scrollToUnreadRequestByChannel?.[channelId] || 0,
+  );
 
   const lastReadMessageId = useChannelStore(
     (s) => s.lastReadByChannel?.[channelId]
   );
+  const channelUnreadCount = useChannelStore(
+    (s) => s.unreads?.[channelId] || 0
+  );
+  const hasFetchedUnreads = useChannelStore((s) => s.hasFetchedUnreads);
+  const markChannelAsRead = useChannelStore((s) => s.markChannelAsRead);
+  const activeChannelId = useChannelStore((s) => s.activeChannelId);
+  const currentUserId = useAuthStore((s) => s.user?._id);
+
   // Keep the unread boundary fixed for this visit. Receipt refreshes must not
   // insert/remove a separator or regroup messages underneath the reader.
   const unreadBoundaryRef = useRef(null);
+  const hasMarkedReadThisVisitRef = useRef(false);
   if (!unreadBoundaryRef.current || unreadBoundaryRef.current.channelId !== channelId) {
-    unreadBoundaryRef.current = { channelId, messageId: lastReadMessageId };
+    unreadBoundaryRef.current = {
+      channelId,
+      messageId: lastReadMessageId,
+      initialUnreadCount: channelUnreadCount,
+    };
+    hasMarkedReadThisVisitRef.current = false;
+  } else if (
+    !hasMarkedReadThisVisitRef.current &&
+    !unreadBoundaryRef.current.messageId &&
+    lastReadMessageId
+  ) {
+    unreadBoundaryRef.current = {
+      channelId,
+      messageId: lastReadMessageId,
+      initialUnreadCount: Math.max(
+        unreadBoundaryRef.current.initialUnreadCount || 0,
+        channelUnreadCount,
+      ),
+    };
+  } else if (
+    !hasMarkedReadThisVisitRef.current &&
+    channelUnreadCount > (unreadBoundaryRef.current.initialUnreadCount || 0)
+  ) {
+    unreadBoundaryRef.current = {
+      ...unreadBoundaryRef.current,
+      initialUnreadCount: channelUnreadCount,
+    };
   }
   const unreadBoundary = unreadBoundaryRef.current.messageId;
+  const initialUnreadCount = unreadBoundaryRef.current.initialUnreadCount || 0;
+  const scrollKey = isActivityTimeline ? `${channelId}:activity` : channelId;
   const virtuosoRef = useRef(null);
   const lastScrolledHighlightId = useRef(null);
   const lastScrolledEditingId = useRef(null);
   const consumedScrollToLatestRequestRef = useRef(scrollToLatestRequest);
+  const consumedScrollToUnreadRequestRef = useRef(scrollToUnreadRequest);
   const firstItemIndexTrackerRef = useRef(null);
 
   // ─── Intent-Aware Scroll Manager ──────────────────────────────────────
@@ -93,22 +141,24 @@ export default function MessageList({
     if (oldest) fetchMessages(channelId, { cursor: oldest._id, limit: 80 });
   }, [channelId, hasMore, isLoadingMessages, fetchMessages]);
 
-  const {
-    setScroller,
-    showScrollBtn,
-    scrollToLatest,
-    handleUserIntent,
-    handleAtBottomStateChange,
-    followOutput,
-    handleStartReached,
-    handleLayoutUpdate,
-  } = useChatScrollManager({
-    channelId,
-    virtuosoRef,
-    hasMore,
-    isLoadingMessages,
-    onLoadEarlier: loadMore,
-  });
+  const handleAtBottomChange = useCallback((atBottom) => {
+    if (isActivityTimeline || !channelId) return;
+    if (String(activeChannelId) !== String(channelId)) return;
+    conversationPresence.emitSocketFocus(channelId);
+    if (!atBottom) return;
+    const latestMsg = messages[messages.length - 1];
+    const latestMsgId = latestMsg && !latestMsg.pending ? latestMsg._id : null;
+    if (!latestMsgId) return;
+    const store = useChannelStore.getState();
+    if (!store.hasFetchedUnreads && !store.unreads?.[channelId]) return;
+    if (
+      (store.unreads?.[channelId] || 0) > 0 ||
+      store.lastReadByChannel?.[channelId] !== latestMsgId
+    ) {
+      hasMarkedReadThisVisitRef.current = true;
+      markChannelAsRead(channelId, latestMsgId);
+    }
+  }, [isActivityTimeline, channelId, activeChannelId, messages, markChannelAsRead]);
 
   // Forward message modal state
   const [forwardTarget, setForwardTarget] = useState(null);
@@ -140,13 +190,6 @@ export default function MessageList({
       }
     }
   }, [location.pathname]);
-
-  // Respond to explicit request to scroll to latest (e.g. newly sent message)
-  useEffect(() => {
-    if (scrollToLatestRequest <= consumedScrollToLatestRequestRef.current) return;
-    consumedScrollToLatestRequestRef.current = scrollToLatestRequest;
-    scrollToLatest("auto");
-  }, [scrollToLatestRequest, scrollToLatest]);
 
   // ─── Multi-message selection helpers ───────────────────────────────────
   const toggleSelectMessage = useCallback((msgId, shiftKey = false) => {
@@ -204,33 +247,10 @@ export default function MessageList({
     firstItemIndexTrackerRef.current = null;
     lastScrolledHighlightId.current = null;
     lastScrolledEditingId.current = null;
+    consumedScrollToUnreadRequestRef.current =
+      useChatStore.getState().scrollToUnreadRequestByChannel?.[channelId] || 0;
     clearSelection();
   }, [channelId, clearSelection]);
-
-  // ─── Maintain scroll position across prepends and content updates ────
-  const currentFirstMessageId = messages[0]?._id;
-  const currentMessageCount = messages.length;
-  const prevMetricsRef = useRef({
-    firstMessageId: currentFirstMessageId,
-    messageCount: currentMessageCount,
-  });
-
-  useLayoutEffect(() => {
-    const prev = prevMetricsRef.current;
-    const isPrepended = Boolean(
-      prev.firstMessageId &&
-      currentFirstMessageId &&
-      prev.firstMessageId !== currentFirstMessageId &&
-      currentMessageCount > prev.messageCount
-    );
-
-    handleLayoutUpdate({ isPrepended });
-
-    prevMetricsRef.current = {
-      firstMessageId: currentFirstMessageId,
-      messageCount: currentMessageCount,
-    };
-  }, [messages, currentFirstMessageId, currentMessageCount, handleLayoutUpdate]);
 
   // ─── Flatten: date separators + unread marker ─────────────────────────
   const isActivityMessage = (msg) =>
@@ -248,12 +268,53 @@ export default function MessageList({
     let currentDate = null;
     let insertedUnreadMarker = false;
 
+    const isOwnMessage = (m) =>
+      Boolean(currentUserId && String(m?.authorId?._id || m?.authorId) === String(currentUserId));
+
     const lastReadIndex = markerBoundary
       ? huddleMessages.findIndex((m) => m._id === markerBoundary)
       : -1;
 
-    if (markerBoundary && huddleMessages.length > 0 && lastReadIndex === -1) {
-      flattened.push({ isUnreadSeparator: true, _id: "unread-separator" });
+    // Fallback boundary index when server had unreadCount > 0 without lastReadMessageId
+    const fallbackSplitIndex =
+      !markerBoundary && initialUnreadCount > 0 && huddleMessages.length > 0
+        ? Math.max(0, huddleMessages.length - initialUnreadCount)
+        : -1;
+
+    const firstUnreadMsgIndex = (() => {
+      if (markerBoundary) {
+        if (lastReadIndex !== -1) {
+          for (let idx = lastReadIndex + 1; idx < huddleMessages.length; idx++) {
+            if (!isOwnMessage(huddleMessages[idx])) return idx;
+          }
+          return -1;
+        }
+        return huddleMessages.findIndex((m) => !isOwnMessage(m));
+      }
+      if (fallbackSplitIndex !== -1) {
+        for (let idx = fallbackSplitIndex; idx < huddleMessages.length; idx++) {
+          if (!isOwnMessage(huddleMessages[idx])) return idx;
+        }
+        return -1;
+      }
+      return -1;
+    })();
+
+    const computedUnreadCount = (() => {
+      if (firstUnreadMsgIndex === -1) return 0;
+      const unreadFromOthers = huddleMessages
+        .slice(firstUnreadMsgIndex)
+        .filter((m) => !isOwnMessage(m)).length;
+      if (unreadFromOthers === 0) return 0;
+      return Math.max(unreadFromOthers, initialUnreadCount);
+    })();
+
+    if (computedUnreadCount > 0 && firstUnreadMsgIndex === 0) {
+      flattened.push({
+        isUnreadSeparator: true,
+        _id: "unread-separator",
+        unreadCount: computedUnreadCount,
+      });
       insertedUnreadMarker = true;
     }
 
@@ -274,14 +335,18 @@ export default function MessageList({
         separatorJustInserted = true;
       }
 
-      if (
+      const shouldInsertBeforeMsg =
         !insertedUnreadMarker &&
-        markerBoundary &&
-        i > 0 &&
-        huddleMessages[i - 1]._id === markerBoundary &&
-        msg._id !== markerBoundary
-      ) {
-        flattened.push({ isUnreadSeparator: true, _id: "unread-separator" });
+        computedUnreadCount > 0 &&
+        firstUnreadMsgIndex > 0 &&
+        i === firstUnreadMsgIndex;
+
+      if (shouldInsertBeforeMsg) {
+        flattened.push({
+          isUnreadSeparator: true,
+          _id: "unread-separator",
+          unreadCount: computedUnreadCount,
+        });
         insertedUnreadMarker = true;
         separatorJustInserted = true;
       }
@@ -292,8 +357,8 @@ export default function MessageList({
         nextMsgRaw &&
         (formatDateLabel(new Date(nextMsgRaw.createdAt)) !== label ||
           (!insertedUnreadMarker &&
-            markerBoundary &&
-            msg._id === markerBoundary));
+            computedUnreadCount > 0 &&
+            i + 1 === firstUnreadMsgIndex));
       const nextMsg = nextWillHaveSeparator ? null : nextMsgRaw;
 
       const prevAuthorId = prevMsg?.authorId?._id || prevMsg?.authorId;
@@ -328,7 +393,109 @@ export default function MessageList({
     }
 
     return flattened;
-  }, [huddleTimeline]);
+  }, [huddleTimeline, initialUnreadCount, currentUserId]);
+
+  const hasUnreadSeparator = useMemo(
+    () => flattenedItems.some((item) => item.isUnreadSeparator),
+    [flattenedItems],
+  );
+
+  const {
+    setScroller,
+    showScrollBtn,
+    scrollToLatest,
+    scrollToUnreadDivider,
+    isFollowingLatest,
+    handleUserIntent,
+    handleAtBottomStateChange,
+    followOutput,
+    handleStartReached,
+    handleLayoutUpdate,
+  } = useChatScrollManager({
+    channelId,
+    scrollKey,
+    virtuosoRef,
+    hasMore,
+    isLoadingMessages,
+    onLoadEarlier: loadMore,
+    flattenedItems,
+    hasUnreadSeparator,
+    onAtBottomChange: handleAtBottomChange,
+  });
+
+  // Respond to explicit request to scroll to unread divider (from ChatHeader indicator)
+  useEffect(() => {
+    if (isActivityTimeline) return;
+    if (scrollToUnreadRequest <= consumedScrollToUnreadRequestRef.current) return;
+    const unreadIndex = flattenedItems.findIndex((item) => item.isUnreadSeparator);
+    if (unreadIndex === -1) return;
+    consumedScrollToUnreadRequestRef.current = scrollToUnreadRequest;
+    scrollToUnreadDivider(unreadIndex);
+  }, [isActivityTimeline, scrollToUnreadRequest, flattenedItems, scrollToUnreadDivider]);
+
+  // Respond to explicit request to scroll to latest (e.g. newly sent message)
+  useEffect(() => {
+    if (scrollToLatestRequest <= consumedScrollToLatestRequestRef.current) return;
+    consumedScrollToLatestRequestRef.current = scrollToLatestRequest;
+    scrollToLatest("auto");
+  }, [scrollToLatestRequest, scrollToLatest]);
+
+  // ─── Maintain scroll position across prepends and content updates ────
+  const currentFirstMessageId = messages[0]?._id;
+  const currentMessageCount = messages.length;
+  const prevMetricsRef = useRef({
+    firstMessageId: currentFirstMessageId,
+    messageCount: currentMessageCount,
+  });
+
+  useLayoutEffect(() => {
+    const prev = prevMetricsRef.current;
+    const isPrepended = Boolean(
+      prev.firstMessageId &&
+      currentFirstMessageId &&
+      prev.firstMessageId !== currentFirstMessageId &&
+      currentMessageCount > prev.messageCount
+    );
+
+    handleLayoutUpdate({ isPrepended });
+
+    prevMetricsRef.current = {
+      firstMessageId: currentFirstMessageId,
+      messageCount: currentMessageCount,
+    };
+  }, [messages, currentFirstMessageId, currentMessageCount, handleLayoutUpdate]);
+
+  // Mark channel as read on initial load/switch ONLY when actually following latest at bottom
+  useEffect(() => {
+    if (isActivityTimeline || !channelId || !hasFetchedUnreads) return;
+    if (String(activeChannelId) !== String(channelId)) return;
+    if (hasUnreadSeparator || !isFollowingLatest()) return;
+    const latestMsg = messages[messages.length - 1];
+    const latestMsgId = latestMsg && !latestMsg.pending ? latestMsg._id : null;
+    if (!latestMsgId) return;
+    const store = useChannelStore.getState();
+    if ((store.unreads?.[channelId] || 0) > 0 || store.lastReadByChannel?.[channelId] !== latestMsgId) {
+      hasMarkedReadThisVisitRef.current = true;
+      markChannelAsRead(channelId, latestMsgId);
+    }
+  }, [isActivityTimeline, channelId, activeChannelId, hasFetchedUnreads, hasUnreadSeparator, isFollowingLatest, messages, markChannelAsRead]);
+
+  const initialTopMostItemIndex = useMemo(() => {
+    if (flattenedItems.length === 0) return undefined;
+    const saved = getSavedScrollPosition(scrollKey);
+    if (saved?.state === SCROLL_STATE.READING_HISTORY && saved?.anchor?.messageId) {
+      const savedIdx = flattenedItems.findIndex((item) => item._id === saved.anchor.messageId);
+      if (savedIdx !== -1) {
+        return { index: savedIdx, align: "start" };
+      }
+    }
+    const unreadIdx = flattenedItems.findIndex((item) => item.isUnreadSeparator);
+    if (unreadIdx !== -1) {
+      return { index: unreadIdx, align: "start" };
+    }
+    return { index: flattenedItems.length - 1, align: "end" };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollKey]);
 
   const firstMessageId = messages[0]?._id ?? null;
   const virtuosoFirstItemIndex = useMemo(() => {
@@ -453,7 +620,7 @@ export default function MessageList({
           className="w-full h-full"
           style={{ overflowAnchor: "auto", scrollBehavior: "auto" }}
           firstItemIndex={virtuosoFirstItemIndex}
-          initialTopMostItemIndex={flattenedItems.length > 0 ? { index: flattenedItems.length - 1, align: "end" } : undefined}
+          initialTopMostItemIndex={initialTopMostItemIndex}
           startReached={handleStartReached}
           alignToBottom={true}
           increaseViewportBy={{ top: 300, bottom: 150 }}
@@ -548,11 +715,10 @@ export default function MessageList({
                       fontWeight: 600,
                       color: "var(--status-error)",
                       whiteSpace: "nowrap",
-                      textTransform: "uppercase",
-                      letterSpacing: "0.5px",
+                      letterSpacing: "0.3px",
                     }}
                   >
-                    New
+                    New messages
                   </span>
                   <div
                     style={{
@@ -623,6 +789,83 @@ export default function MessageList({
               }}
             >
               Cancel
+            </button>
+          </div>
+        )}
+
+        {/* ── Slack-style floating unread pill ─────────────────────────── */}
+        {!isActivityTimeline && channelUnreadCount > 0 && hasUnreadSeparator && (
+          <div
+            style={{
+              position: "absolute",
+              top: 10,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 15,
+              display: "inline-flex",
+              alignItems: "center",
+              borderRadius: "var(--radius-full, 9999px)",
+              background: "#1264a3",
+              color: "#ffffff",
+              boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
+              fontSize: 12.5,
+              fontWeight: 600,
+              lineHeight: 1.3,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const unreadIndex = flattenedItems.findIndex((item) => item.isUnreadSeparator);
+                if (unreadIndex !== -1) {
+                  scrollToUnreadDivider(unreadIndex);
+                }
+              }}
+              title="Jump to first unread message"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "5px 8px 5px 12px",
+                border: "none",
+                background: "transparent",
+                color: "inherit",
+                font: "inherit",
+                cursor: "pointer",
+              }}
+            >
+              <ArrowUp size={13} strokeWidth={2.5} />
+              <span>
+                {channelUnreadCount === 1
+                  ? "1 new message"
+                  : `${channelUnreadCount} new messages`}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label="Mark as read"
+              title="Mark as read"
+              onClick={(e) => {
+                e.stopPropagation();
+                const latestMsg = messages[messages.length - 1];
+                const latestMsgId = latestMsg && !latestMsg.pending ? latestMsg._id : null;
+                hasMarkedReadThisVisitRef.current = true;
+                markChannelAsRead(channelId, latestMsgId);
+              }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "5px 10px 5px 4px",
+                border: "none",
+                background: "transparent",
+                color: "rgba(255, 255, 255, 0.85)",
+                cursor: "pointer",
+              }}
+            >
+              <X size={13} strokeWidth={2.5} />
             </button>
           </div>
         )}

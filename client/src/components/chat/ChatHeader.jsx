@@ -35,6 +35,7 @@ export default function ChatHeader({
   showProjectActivity = false,
   unreadActivityCount = 0,
   onTabChange,
+  onJumpToUnread,
   // Multi-tab canvas props
   openCanvasTabs = [],
   onOpenAddCanvasModal,

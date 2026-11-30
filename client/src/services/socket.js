@@ -21,6 +21,7 @@ import logger from '../utils/logger'
 import { handleChannelRemoved } from './channelEvents'
 import { handleUserProfileUpdated } from './userProfileEvents'
 import { useUserProfileStore } from '../stores/userProfileStore'
+import { isChannelFollowingLatest } from '../utils/chatScrollUtils'
 import { messageTimeline } from '../../../shared/projectActivity.js'
 
 function purgePrivateLeaveReports() {
@@ -292,17 +293,19 @@ export function connectSocket() {
       const activeChannelId = useChannelStore.getState().activeChannelId
       if (activeChannelId && document.visibilityState === 'visible') {
         // Re-sync active conversation focus with the server upon reconnect
-        socket.emit('window:focus', { channelId: activeChannelId })
+        socket.emit('window:focus', {
+          channelId: activeChannelId,
+          atBottom: isChannelFollowingLatest(activeChannelId),
+        })
       }
     } catch (err) {
       logger.error('[Socket] Failed to resync focus after reconnect:', err.message)
     }
 
-    // ── Brief disconnect (< 5s): skip full cascade ──
-    // The socket already rejoined rooms server-side. Real-time events will
-    // fill any tiny gaps. No need to refetch channels, messages, unreads, etc.
+    // ── Brief disconnect (< 5s): reconcile unreads only ──
     if (disconnectDuration < BRIEF_DISCONNECT_THRESHOLD_MS) {
-      logger.log('[Socket] Brief disconnect — skipping full re-sync', { disconnectDuration })
+      logger.log('[Socket] Brief disconnect — reconciling unreads', { disconnectDuration })
+      useChannelStore.getState().fetchUnreads()
       return
     }
 
@@ -406,7 +409,7 @@ export function connectSocket() {
         message,
         message.workspaceId || useWorkspaceStore.getState().activeWorkspaceId,
       ) === 'activity'
-      if (!isProjectActivity && activeChannelId === channelId && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (!isProjectActivity && activeChannelId === channelId && isChannelFollowingLatest(channelId) && typeof document !== 'undefined' && document.visibilityState === 'visible') {
         socket.emit('message:read', { messageId: message._id, channelId })
         useNotificationStore.getState().syncReadState({ messageId: message._id })
         const channels = useChannelStore.getState().channels
@@ -817,9 +820,9 @@ export function connectSocket() {
   socket.on(SOCKET_EVENTS.USER_PROFILE_UPDATED, handleUserProfileUpdated)
 
   // ─── Unread Events ──────────────────────────────────────────────────
-  socket.on(SOCKET_EVENTS.UNREAD_UPDATED, ({ channelId, unreadCount }) => {
+  socket.on(SOCKET_EVENTS.UNREAD_UPDATED, ({ channelId, unreadCount, lastReadMessageId }) => {
     // UnreadManager validates against active conversation before applying update
-    unreadManager.handleUnreadUpdate({ channelId, unreadCount })
+    unreadManager.handleUnreadUpdate({ channelId, unreadCount, lastReadMessageId })
   })
 
   // ─── Notification Events ────────────────────────────────────────────

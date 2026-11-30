@@ -9,7 +9,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture(os = 'android') {
   const calls = [], saved = new Map([['expo_push_token', 'ExpoPushToken[unchanged]']]);
   let permission = { status: 'undetermined', canAskAgain: true }, lastResponse = null;
-  let token = 'ExpoPushToken[unchanged]', registrationSuccess = true, permissionWait, focusedChannel;
+  let token = 'ExpoPushToken[unchanged]', registrationSuccess = true, permissionWait, registerWait, focusedChannel;
   const auth = { user: { _id: 'recipient' }, accessToken: 'test-session' };
   const workspace = { activeWorkspaceId: 'first', isSwitchingWorkspace: false,
     switchWorkspace: async id => { calls.push(['switch', id]); workspace.activeWorkspaceId = id; } };
@@ -38,7 +38,7 @@ function fixture(os = 'android') {
     'expo-constants': { default: { expoConfig: { extra: { eas: { projectId: 'fixture-project' } } } } },
     'expo-notifications': notifications,
     './storage': { __esModule: true, default: { getItem: async key => saved.get(key), setItem: async (key, value) => saved.set(key, value), removeItem: async key => saved.delete(key) } },
-    './api': { pushAPI: { registerToken: async (...args) => { calls.push(['register', ...args, auth.accessToken]); return { status: 200, data: { success: registrationSuccess } }; },
+    './api': { pushAPI: { registerToken: async (...args) => { calls.push(['register', ...args, auth.accessToken]); if (registerWait) await registerWait; return { status: 200, data: { success: registrationSuccess } }; },
       removeToken: async value => { calls.push(['remove', value, auth.accessToken]); return { data: { success: true } }; } } },
     '../utils/logger': { __esModule: true, default: Object.fromEntries(['info', 'warn', 'error'].map(key => [key, (...args) => logs.push(args)])) },
     '../constants/notificationSounds': { ANDROID_NOTIFICATION_SOUND: 'default', IOS_NOTIFICATION_SOUND: 'test.wav', getNotificationSound: () => 'default' },
@@ -53,7 +53,7 @@ function fixture(os = 'android') {
   mod.require = name => { assert.ok(Object.hasOwn(mocks, name), `Unexpected dependency ${name}`); return mocks[name]; };
   mod._compile(transformSync(fs.readFileSync(filename, 'utf8'), { format: 'cjs' }).code, filename);
   return { service: mod.exports, calls, saved, subs, auth, workspace, logs,
-    setPermission: value => { permission = value; }, setToken: value => { token = value; },
+    setPermission: value => { permission = value; }, setToken: value => { token = value; }, setRegisterWait: value => { registerWait = value; },
     setSuccess: value => { registrationSuccess = value; }, setResponse: value => { lastResponse = value; },
     waitPermission: value => { permissionWait = value; }, focus: channel => { focusedChannel = channel; } };
 }
@@ -91,6 +91,20 @@ function fixture(os = 'android') {
   assert.equal(registrations[0][4], 'test-session');
   assert.equal(registrations[1][4], 'second-session');
   console.log('PASS account switch re-registers the installation under the newly authenticated user');
+
+  const racing = fixture(); let releaseFirstRegistration;
+  racing.setRegisterWait(new Promise(resolve => { releaseFirstRegistration = resolve; }));
+  const accountARegistration = racing.service.registerForPushNotifications(); await tick(); await tick();
+  racing.auth.user = { _id: 'account-b' }; racing.auth.accessToken = 'account-b-session';
+  const accountBRegistration = racing.service.registerForPushNotifications();
+  assert.equal(racing.calls.filter(call => call[0] === 'register').length, 1, 'only one account may bind the installation at a time');
+  racing.setRegisterWait(null); releaseFirstRegistration();
+  await Promise.all([accountARegistration, accountBRegistration]); await tick(); await tick();
+  const orderedBindings = racing.calls.filter(call => call[0] === 'register').map(call => call[4]);
+  assert.deepEqual(orderedBindings, ['test-session', 'account-b-session']);
+  await racing.service.unregisterPushNotifications({ expectedUserId: 'account-a' });
+  assert.ok(!racing.calls.some(call => call[0] === 'remove'), 'a late logout from A must not revoke B\'s installation binding');
+  console.log('PASS overlapping account switch serializes installation binding; latest account owns the final registration');
 
   const denied = fixture(); denied.setPermission({ status: 'denied', canAskAgain: false });
   assert.equal(await denied.service.registerForPushNotifications(), null);

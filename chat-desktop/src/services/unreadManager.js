@@ -3,6 +3,7 @@ import { conversationPresence } from './conversationPresence';
 import { useAuthStore } from '../stores/authStore';
 import { readReceiptAPI } from './api';
 import { getSocket } from './socket';
+import { isChannelFollowingLatest } from '../utils/chatScrollUtils';
 import logger from '../utils/logger';
 
 /**
@@ -24,6 +25,7 @@ class UnreadManager {
   constructor() {
     this._autoMarkTimers = new Map(); // Debounce timers by channelId
     this._AUTO_MARK_DEBOUNCE_MS = 300; // Wait 300ms before marking as read
+    this._seenMessageIds = new Set(); // Dedup duplicate socket message events
   }
 
   /**
@@ -39,6 +41,18 @@ class UnreadManager {
     const authorId = typeof message.authorId === 'object' ? message.authorId._id : message.authorId;
     const messageId = message._id;
 
+    if (messageId) {
+      const msgKey = String(messageId);
+      if (this._seenMessageIds.has(msgKey)) {
+        return;
+      }
+      this._seenMessageIds.add(msgKey);
+      if (this._seenMessageIds.size > 500) {
+        const firstKey = this._seenMessageIds.values().next().value;
+        this._seenMessageIds.delete(firstKey);
+      }
+    }
+
     const currentUserId = useAuthStore.getState().user?._id;
     
     // Skip own messages (handled via optimistic UI + ACK)
@@ -47,8 +61,8 @@ class UnreadManager {
       return;
     }
 
-    // Check if user is actively viewing this conversation
-    if (conversationPresence.isActive(channelId)) {
+    // Check if user is actively viewing this conversation at the bottom
+    if (conversationPresence.isActive(channelId) && isChannelFollowingLatest(channelId)) {
       // User is viewing this conversation — auto-mark as read
       logger.debug('User actively viewing conversation, auto-marking as read', { 
         channelId, 
@@ -87,17 +101,22 @@ class UnreadManager {
    * 
    * @param {Object} data - { channelId, unreadCount }
    */
-  handleUnreadUpdate({ channelId, unreadCount }) {
+  handleUnreadUpdate({ channelId, unreadCount, lastReadMessageId = null }) {
     if (!channelId) return;
 
-    // If user is actively viewing this conversation, ignore server's unread count
-    if (conversationPresence.isActive(channelId)) {
+    const store = useChannelStore.getState();
+    if (lastReadMessageId) {
+      store.setLastReadMessageId?.(channelId, lastReadMessageId);
+    }
+
+    // If user is actively viewing this conversation at the bottom, ignore server's unread count
+    if (conversationPresence.isActive(channelId) && isChannelFollowingLatest(channelId)) {
       logger.debug('Ignoring unread update for active conversation', { 
         channelId, 
         serverUnreadCount: unreadCount 
       });
       // Ensure it's set to 0
-      useChannelStore.getState().updateUnread(channelId, 0);
+      store.updateUnread(channelId, 0, { fromSocket: true });
       return;
     }
     
@@ -106,7 +125,7 @@ class UnreadManager {
       channelId, 
       unreadCount 
     });
-    useChannelStore.getState().updateUnread(channelId, unreadCount);
+    store.updateUnread(channelId, unreadCount, { fromSocket: true });
   }
 
   /**
@@ -153,7 +172,11 @@ class UnreadManager {
       await readReceiptAPI.markRead(channelId, messageId);
       
       // Update local store
-      useChannelStore.getState().updateUnread(channelId, 0);
+      const store = useChannelStore.getState();
+      store.updateUnread(channelId, 0);
+      if (messageId) {
+        store.setLastReadMessageId?.(channelId, messageId);
+      }
 
       // Emit socket read receipt (optional, for real-time sync)
       try {
@@ -185,24 +208,20 @@ class UnreadManager {
   incrementUnread(channelId) {
     const state = useChannelStore.getState();
     const currentCount = state.unreads[channelId] || 0;
-    state.updateUnread(channelId, currentCount + 1);
+    state.updateUnread(channelId, currentCount + 1, { fromSocket: true });
   }
 
   /**
    * Calculate total unread count across all channels.
    * 
    * @param {Object} unreads - { [channelId]: count }
-   * Calculate current aggregate count of chats with unread messages.
-   * Total = number of distinct conversations with unreads (each chat counts as 1).
-   * @param {Record<string, number>} unreads 
-   * @returns {number} Count of chats with unread messages
+   * @returns {number} Total unread count
    */
   calculateTotalUnread(unreads) {
     if (!unreads || typeof unreads !== 'object') return 0;
     
     return Object.values(unreads).reduce((sum, count) => {
-      const hasUnread = typeof count === 'number' && Number.isFinite(count) && count > 0;
-      return hasUnread ? sum + 1 : sum;
+      return sum + (typeof count === 'number' ? count : 0);
     }, 0);
   }
 

@@ -55,7 +55,8 @@ export const markChannelRead = asyncHandler(async (req, res) => {
   
   emitToUser(userId.toString(), SOCKET_EVENTS.UNREAD_UPDATED, {
     channelId,
-    unreadCount: 0
+    unreadCount: 0,
+    lastReadMessageId: receipt?.lastReadMessageId?.toString?.() || lastReadMessageId || null,
   }, workspaceId?.toString());
 
   if (lastReadMessageId) {

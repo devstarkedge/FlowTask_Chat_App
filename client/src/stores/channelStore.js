@@ -152,6 +152,7 @@ export const useChannelStore = create(
   },
 
   fetchUnreads: async () => {
+    const requestStartedAt = Date.now()
     try {
       const { data } = await readReceiptAPI.getUnread()
       const unreads = {}
@@ -184,11 +185,66 @@ export const useChannelStore = create(
             channelsUpdates[c._id] ? { ...c, ...channelsUpdates[c._id] } : c
           )
         }
-        return { unreads, lastReadByChannel, channels: newChannels }
+        const mergedUnreads = { ...unreads }
+        const mergedLastRead = { ...state.lastReadByChannel }
+        for (const [cid, msgId] of Object.entries(lastReadByChannel)) {
+          if (msgId) mergedLastRead[cid] = msgId
+        }
+        // Preserve newer socket/local updates that occurred while fetchUnreads was in flight
+        const socketTimes = state._unreadSocketUpdatedAt || {}
+        for (const [cid, updatedAt] of Object.entries(socketTimes)) {
+          if (updatedAt > requestStartedAt) {
+            if (state.unreads?.[cid] !== undefined) {
+              mergedUnreads[cid] = state.unreads[cid]
+            }
+            if (state.lastReadByChannel?.[cid]) {
+              mergedLastRead[cid] = state.lastReadByChannel[cid]
+            }
+          }
+        }
+        return {
+          unreads: mergedUnreads,
+          lastReadByChannel: mergedLastRead,
+          channels: newChannels,
+          hasFetchedUnreads: true,
+        }
       })
     } catch (error) {
       logger.error('Failed to fetch unreads:', error)
     }
+  },
+
+  markChannelAsRead: (channelId, lastReadMessageId = null) => {
+    const id = toStringId(channelId)
+    if (!id) return
+    set((state) => ({
+      unreads: { ...state.unreads, [id]: 0 },
+      _unreadSocketUpdatedAt: { ...state._unreadSocketUpdatedAt, [id]: Date.now() },
+      ...(lastReadMessageId
+        ? { lastReadByChannel: { ...state.lastReadByChannel, [id]: lastReadMessageId } }
+        : {}),
+    }))
+    readReceiptAPI.markRead(id, lastReadMessageId || undefined).catch(() => {})
+
+    const activeChannel = get().channels.find((c) => c._id === id)
+    if (activeChannel?.type === 'dm') {
+      try {
+        const socket = getSocket()
+        if (socket?.connected) {
+          socket.emit('dm:markSeen', { channelId: id })
+        }
+      } catch (err) {
+        logger.debug('Failed to emit dm:markSeen on markChannelAsRead', { error: err?.message })
+      }
+    }
+  },
+
+  setLastReadMessageId: (channelId, messageId) => {
+    const id = toStringId(channelId)
+    if (!id || !messageId) return
+    set((state) => ({
+      lastReadByChannel: { ...state.lastReadByChannel, [id]: messageId },
+    }))
   },
 
   setActiveChannel: (channelId) => {
@@ -196,25 +252,7 @@ export const useChannelStore = create(
     const id = toStringId(channelId)
     set({ activeChannelId: id, showInfoPanel: false })
     if (id) {
-      readReceiptAPI.markRead(id).catch(() => {})
-      set((state) => ({
-        unreads: { ...state.unreads, [id]: 0 },
-      }))
       get().fetchMembers(id)
-
-      // For DM channels, emit dm:markSeen so the other user's sent messages
-      // are updated to 'seen' status (blue double-tick) in real time.
-      const activeChannel = get().channels.find((c) => c._id === id)
-      if (activeChannel?.type === 'dm') {
-        try {
-          const socket = getSocket()
-          if (socket?.connected) {
-            socket.emit('dm:markSeen', { channelId: id })
-          }
-        } catch (err) {
-          logger.debug('Failed to emit dm:markSeen on channel open', { error: err?.message })
-        }
-      }
     }
   },
 
@@ -336,11 +374,14 @@ export const useChannelStore = create(
     }))
   },
 
-  updateUnread: (channelId, count) => {
+  updateUnread: (channelId, count, { fromSocket = false } = {}) => {
     const id = toStringId(channelId);
     if (!id) return;
     set((state) => ({
       unreads: { ...state.unreads, [id]: count },
+      ...(fromSocket
+        ? { _unreadSocketUpdatedAt: { ...state._unreadSocketUpdatedAt, [id]: Date.now() } }
+        : {}),
     }))
   },
 
@@ -644,6 +685,8 @@ export const useChannelStore = create(
 
   // ─── Unread with lastReadMessageId ──────────────────────────────────
   lastReadByChannel: {},
+  _unreadSocketUpdatedAt: {},
+  hasFetchedUnreads: false,
 }),
 {
   name: 'flowtask-channel-storage',

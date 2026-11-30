@@ -35,15 +35,18 @@ class ReadReceiptRepository {
    */
   async markChannelAsRead(userId, channelId, lastMessageId, workspaceId) {
     const filter = injectWorkspaceFilter({ userId, channelId, messageId: null }, workspaceId);
+    const updateFields = {
+      lastReadAt: new Date(),
+      unreadCount: 0,
+      unreadMentionCount: 0,
+      workspaceId,
+    };
+    if (lastMessageId) {
+      updateFields.lastReadMessageId = lastMessageId;
+    }
     return ReadReceipt.findOneAndUpdate(
       filter,
-      {
-        lastReadMessageId: lastMessageId,
-        lastReadAt: new Date(),
-        unreadCount: 0,
-        unreadMentionCount: 0,
-        workspaceId,
-      },
+      updateFields,
       { upsert: true, returnDocument: 'after' },
     );
   }

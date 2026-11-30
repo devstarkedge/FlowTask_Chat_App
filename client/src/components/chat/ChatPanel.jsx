@@ -45,6 +45,8 @@ export default function ChatPanel({
     s.channels.find((c) => c._id === channelId),
   );
   const activeChannelId = useChannelStore((s) => s.activeChannelId);
+  const lastReadMessageId = useChannelStore((s) => s.lastReadByChannel?.[channelId]);
+  const channelUnreadCount = useChannelStore((s) => s.unreads?.[channelId] || 0);
   const currentUserId = useAuthStore((s) => s.user?._id);
 
   // Split selectors into individual subscriptions to avoid returning a new
@@ -184,7 +186,20 @@ export default function ChatPanel({
     const socket = getSocket();
     if (!socket) return;
     const markedIds = readReceiptTrackerRef.current.messageIds;
-    const visibleMessages = visibleTab === "activity" ? activityMessages : conversationMessages;
+    const rawVisibleMessages = visibleTab === "activity" ? activityMessages : conversationMessages;
+    let visibleMessages = rawVisibleMessages;
+    if (visibleTab === "messages" && channelUnreadCount > 0) {
+      const lastReadIndex = lastReadMessageId
+        ? rawVisibleMessages.findIndex((m) => m._id === lastReadMessageId)
+        : -1;
+      if (lastReadIndex !== -1) {
+        visibleMessages = rawVisibleMessages.slice(0, lastReadIndex + 1);
+      } else if (channelUnreadCount >= rawVisibleMessages.length) {
+        visibleMessages = [];
+      } else {
+        visibleMessages = rawVisibleMessages.slice(0, rawVisibleMessages.length - channelUnreadCount);
+      }
+    }
     for (const message of visibleMessages) {
       const messageId = message?._id;
       const authorId = message?.authorId?._id || message?.authorId;
@@ -200,7 +215,7 @@ export default function ChatPanel({
         addMessageReadReceipt(messageId, currentUserId);
       }
     }
-  }, [channelId, activeChannelId, visibleTab, activityMessages, conversationMessages, currentUserId, readReceipts, addMessageReadReceipt]);
+  }, [channelId, activeChannelId, visibleTab, activityMessages, conversationMessages, currentUserId, readReceipts, addMessageReadReceipt, lastReadMessageId, channelUnreadCount]);
 
   // Note: persistence now handled by server-side channel tabs; client keeps local view in store
 
@@ -332,6 +347,16 @@ export default function ChatPanel({
   // Removed automatic tab creation when navigating to `canvas:<id>` so
   // tabs aren't implicitly generated from navigation or channel metadata.
 
+  const requestScrollToUnread = useChatStore((s) => s.requestScrollToUnread);
+  const handleJumpToUnread = useCallback(() => {
+    if (!channelId) return;
+    if (visibleTab !== "messages") {
+      setActiveTab("messages");
+      setCanvasIntent(null);
+    }
+    requestScrollToUnread(channelId);
+  }, [channelId, visibleTab, requestScrollToUnread]);
+
   return (
     <div className="flex-1 flex flex-col min-w-0 chat-panel-shell relative">
       <ChatHeader
@@ -343,6 +368,7 @@ export default function ChatPanel({
         showProjectActivity={showProjectActivity}
         unreadActivityCount={unreadActivityCount}
         onTabChange={handleTabChange}
+        onJumpToUnread={handleJumpToUnread}
         // Canvas-specific props
         showCanvasPopup={showCanvasPopup}
         onOpenCanvasMenu={handleOpenCanvasMenu}

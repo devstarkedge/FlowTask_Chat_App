@@ -2,6 +2,7 @@ import { getSocket } from './socket';
 import logger from '../utils/logger';
 import { useChannelStore } from '../stores/channelStore';
 import { readReceiptAPI } from './api';
+import { isChannelFollowingLatest } from '../utils/chatScrollUtils';
 
 /**
  * ConversationPresenceManager — Single source of truth for active conversation tracking.
@@ -50,11 +51,17 @@ class ConversationPresenceManager {
         if (this.activeConversationId) {
           this.emitSocketFocus(this.activeConversationId);
           
-          // Clear unreads when tab regains focus on an active channel
-          useChannelStore.getState().updateUnread(this.activeConversationId, 0);
-          readReceiptAPI.markRead(this.activeConversationId).catch(err => {
-            logger.error('Failed to mark read on focus', err.message);
-          });
+          // Only clear unreads when tab regains focus if user is actually at the bottom
+          if (isChannelFollowingLatest(this.activeConversationId)) {
+            const store = useChannelStore.getState();
+            const lastReadId = store.lastReadByChannel?.[this.activeConversationId];
+            if ((store.unreads?.[this.activeConversationId] || 0) > 0) {
+              store.updateUnread(this.activeConversationId, 0);
+              readReceiptAPI.markRead(this.activeConversationId, lastReadId || undefined).catch(err => {
+                logger.error('Failed to mark read on focus', err.message);
+              });
+            }
+          }
         }
       } else {
         this.emitSocketBlur();
@@ -152,7 +159,10 @@ class ConversationPresenceManager {
     try {
       const socket = getSocket();
       if (socket && socket.connected) {
-        socket.emit('window:focus', { channelId });
+        socket.emit('window:focus', {
+          channelId,
+          atBottom: isChannelFollowingLatest(channelId),
+        });
       }
     } catch (error) {
       logger.debug('Failed to emit socket focus event', { error: error.message });

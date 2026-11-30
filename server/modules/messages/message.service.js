@@ -1176,13 +1176,19 @@ class MessageService {
           : await ChannelMember.getMemberIds(channel._id);
       }
 
+      // Advance sender's own lastReadMessageId so their own messages are never
+      // treated as unread across devices or refreshes.
+      if (messageId && senderUserId) {
+        readReceiptRepository.markChannelAsRead(senderUserId, channelId, messageId, workspaceId).catch(() => {});
+      }
+
       const targetUserIds = memberIds.filter(id => id.toString() !== senderUserId.toString());
       if (targetUserIds.length === 0) return;
 
       // Use bulkWrite with upsert to safely increment or initialize unread counts
       const bulkOps = targetUserIds.map(userId => ({
         updateOne: {
-          filter: { userId, channelId, workspaceId },
+          filter: { userId, channelId, messageId: null, workspaceId },
           update: { $inc: { unreadCount: 1 } },
           upsert: true
         }
@@ -1192,23 +1198,26 @@ class MessageService {
       // Get all members with unread > 0
       const updatedReceipts = await ReadReceipt.find({
         channelId,
+        messageId: null,
         ...(workspaceId ? { workspaceId } : {}),
         userId: { $in: targetUserIds },
         unreadCount: { $gt: 0 },
-      }).select('userId unreadCount').lean();
+      }).select('userId unreadCount lastReadMessageId').lean();
 
       const io = getIO();
       
       for (const receipt of updatedReceipts) {
         const userId = receipt.userId.toString();
         
-        // Check if this user has this channel as active conversation
-        let isActiveConversation = false;
+        // Check if this user has this channel as active conversation AND is at the bottom
+        let isActiveAtBottom = false;
         if (io && workspaceId) {
           try {
             const userRoom = buildRoomName(workspaceId, 'user', userId);
             const sockets = await io.in(userRoom).fetchSockets();
-            isActiveConversation = sockets.some(s => s.activeChannelId === channelId.toString());
+            isActiveAtBottom = sockets.some(
+              (s) => s.activeChannelId === channelId.toString() && s.activeChannelAtBottom !== false,
+            );
           } catch (err) {
             logger.debug('Failed to check active conversation status', { 
               userId, 
@@ -1218,14 +1227,13 @@ class MessageService {
           }
         }
         
-        if (isActiveConversation) {
-          // User is viewing this channel — don't send unread update
-          // Auto-mark as read instead
+        if (isActiveAtBottom) {
+          // User is viewing this channel at the bottom — auto-mark as read
           logger.debug('Auto-marking as read for active viewer', { 
             userId, 
             channelId 
           });
-          await readReceiptRepository.markChannelAsRead(userId, channelId, null, workspaceId);
+          await readReceiptRepository.markChannelAsRead(userId, channelId, messageId, workspaceId);
 
           if (messageId) {
             const { markAsRead } = await import('../readReceipts/readReceipt.service.js');
@@ -1236,14 +1244,16 @@ class MessageService {
           emitToUser(userId, SOCKET_EVENTS.UNREAD_UPDATED, {
             channelId: channelId.toString(),
             unreadCount: 0,
+            lastReadMessageId: messageId ? messageId.toString() : null,
           }, workspaceId);
           continue;
         }
         
-        // Send unread update only if not actively viewing
+        // Send unread update if not actively viewing at bottom
         emitToUser(userId, SOCKET_EVENTS.UNREAD_UPDATED, {
           channelId: channelId.toString(),
           unreadCount: receipt.unreadCount,
+          lastReadMessageId: receipt.lastReadMessageId ? receipt.lastReadMessageId.toString() : null,
         }, workspaceId);
       }
     } catch (error) {

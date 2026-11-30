@@ -35,6 +35,7 @@ export default function ChatHeader({
   showProjectActivity = false,
   unreadActivityCount = 0,
   onTabChange,
+  onJumpToUnread,
   // Multi-tab canvas props
   openCanvasTabs = [],
   onOpenAddCanvasModal,
@@ -547,7 +548,7 @@ export default function ChatHeader({
                 return (
                   <SlimTab
                     key={tab.id}
-                    tab={tab}  
+                    tab={tab}
                     unreadCount={tab.id === "activity" ? unreadActivityCount : 0}
                     isActive={activeTab === tab.id}
                     onClick={() => handleCanvasTabClick(tab)}

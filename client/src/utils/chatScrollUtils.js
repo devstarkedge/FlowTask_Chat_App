@@ -141,3 +141,136 @@ export function shouldLoadOlderMessages({
   // Only trigger if user scrolled near the top
   return scrollTop <= topThreshold;
 }
+
+const SCROLL_STORAGE_KEY = 'flowtask_chat_scroll_positions_v1';
+const MAX_SAVED_CHANNELS = 100;
+const scrollPositionsCache = new Map();
+let cacheHydrated = false;
+let persistTimer = null;
+
+function hydrateScrollPositionsCache() {
+  if (cacheHydrated) return;
+  cacheHydrated = true;
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const raw = window.localStorage.getItem(SCROLL_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (entry && typeof entry === 'object' && entry.state) {
+        scrollPositionsCache.set(key, entry);
+      }
+    }
+  } catch {
+    // Ignore storage read/parse errors
+  }
+}
+
+export function flushSavedScrollPositions() {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    // Keep most recently updated entries bounded
+    if (scrollPositionsCache.size > MAX_SAVED_CHANNELS) {
+      const sorted = [...scrollPositionsCache.entries()].sort(
+        (a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0),
+      );
+      scrollPositionsCache.clear();
+      for (const [k, v] of sorted.slice(0, MAX_SAVED_CHANNELS)) {
+        scrollPositionsCache.set(k, v);
+      }
+    }
+    const obj = Object.fromEntries(scrollPositionsCache.entries());
+    window.localStorage.setItem(SCROLL_STORAGE_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore quota/storage errors
+  }
+}
+
+function schedulePersistScrollPositions() {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    flushSavedScrollPositions();
+  }, 150);
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('beforeunload', flushSavedScrollPositions);
+}
+
+/**
+ * Retrieve the saved scroll position for a conversation key.
+ * @param {string} channelKey
+ * @returns {{ state: string, anchor: { messageId: string, viewportOffset: number } | null, updatedAt: number } | null}
+ */
+export function getSavedScrollPosition(channelKey) {
+  if (!channelKey) return null;
+  hydrateScrollPositionsCache();
+  return scrollPositionsCache.get(String(channelKey)) || null;
+}
+
+/**
+ * Save the scroll position for a conversation key (in-memory + debounced localStorage).
+ */
+export function saveScrollPosition(channelKey, { state, anchor = null }, immediate = false) {
+  if (!channelKey) return;
+  hydrateScrollPositionsCache();
+  scrollPositionsCache.set(String(channelKey), {
+    state,
+    anchor: anchor && anchor.messageId ? {
+      messageId: String(anchor.messageId),
+      viewportOffset: Number(anchor.viewportOffset) || 0,
+    } : null,
+    updatedAt: Date.now(),
+  });
+  if (immediate) {
+    flushSavedScrollPositions();
+  } else {
+    schedulePersistScrollPositions();
+  }
+}
+
+/**
+ * Returns true if the conversation is currently following latest (or has no saved history state).
+ */
+export function isChannelFollowingLatest(channelKey) {
+  const saved = getSavedScrollPosition(channelKey);
+  if (!saved) return true;
+  return saved.state === SCROLL_STATE.FOLLOWING_LATEST;
+}
+
+/**
+ * Clear saved scroll positions (useful for tests or logout cleanup).
+ */
+export function clearSavedScrollPositions() {
+  scrollPositionsCache.clear();
+  cacheHydrated = true;
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(SCROLL_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+/**
+ * Format the unread divider label.
+ * Shows exact count up to 9, and "9+ Unread Messages" when > 9.
+ */
+export function formatUnreadDividerLabel(unreadCount) {
+  const count = Number(unreadCount) || 0;
+  if (count <= 0) return 'Unread Messages';
+  if (count > 9) return '9+ Unread Messages';
+  return count === 1 ? '1 Unread Message' : `${count} Unread Messages`;
+}

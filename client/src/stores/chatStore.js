@@ -205,6 +205,20 @@ export const useChatStore = create((set, get) => ({
   messageAppendVersionByChannel: {},
   scrollToLatestRequestByChannel: {},
   scrollToLatestRequestSequence: 0,
+  scrollToUnreadRequestByChannel: {},
+  scrollToUnreadRequestSequence: 0,
+  requestScrollToUnread: (channelId) =>
+    set((state) => {
+      if (!channelId) return state;
+      const nextSeq = (state.scrollToUnreadRequestSequence || 0) + 1;
+      return {
+        scrollToUnreadRequestSequence: nextSeq,
+        scrollToUnreadRequestByChannel: {
+          ...state.scrollToUnreadRequestByChannel,
+          [channelId]: nextSeq,
+        },
+      };
+    }),
   // Normalized message entities (feature-flagged, maintained via subscription)
   hasMore: {},
   isLoadingMessages: false,
@@ -605,6 +619,9 @@ export const useChatStore = create((set, get) => ({
         get().incrementReplyCount(options.threadId, channelId);
       } else {
         get().reconcileMessage(tempId, serverMessage);
+        if (serverMessage?._id) {
+          useChannelStore.getState().markChannelAsRead?.(channelId, serverMessage._id);
+        }
       }
 
       return serverMessage;

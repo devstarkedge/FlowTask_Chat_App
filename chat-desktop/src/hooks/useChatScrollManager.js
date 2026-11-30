@@ -26,41 +26,29 @@ export function useChatScrollManager({
   onLoadEarlier,
   flattenedItems = [],
   hasUnreadSeparator = false,
+  hasUnreadMessages = false,
   onAtBottomChange,
 }) {
   const scrollKey = customScrollKey || channelId;
   const scrollerRef = useRef(null);
-  const initialSaved = getSavedScrollPosition(scrollKey);
-  const initialHasHistory = Boolean(
-    initialSaved?.state === SCROLL_STATE.READING_HISTORY && initialSaved?.anchor?.messageId,
-  );
-  const initialShouldRestoreUnread = !initialHasHistory && hasUnreadSeparator;
 
-  const scrollStateRef = useRef(
-    initialHasHistory || initialShouldRestoreUnread
-      ? SCROLL_STATE.RESTORING_POSITION
-      : SCROLL_STATE.FOLLOWING_LATEST,
-  );
-  const [showScrollBtn, setShowScrollBtn] = useState(
-    initialHasHistory || initialShouldRestoreUnread,
-  );
-  const pendingAnchorRef = useRef(initialHasHistory ? initialSaved.anchor : null);
-  const pendingRestoreRef = useRef(
-    initialHasHistory
-      ? { scrollKey, anchor: initialSaved.anchor, attempts: 0 }
-      : initialShouldRestoreUnread
-        ? { scrollKey, anchor: { messageId: "unread-separator", viewportOffset: 12 }, attempts: 0, isUnreadFallback: true }
-        : null,
-  ); 
+  const scrollStateRef = useRef(SCROLL_STATE.FOLLOWING_LATEST);
+  const [showScrollBtn, setShowScrollBtn] = useState(false);
+  const pendingAnchorRef = useRef(null);
+  const pendingRestoreRef = useRef(null);
   const isInitialMountRef = useRef(true);
+  const hasUserInteractedRef = useRef(false);
   const isUserInteractingRef = useRef(false);
+  const isProgrammaticScrollRef = useRef(false);
+  const unreadNavigationLockedRef = useRef(false);
+  const programmaticTimerRef = useRef(null);
   const interactionTimeoutRef = useRef(null);
   const prevScrollKeyRef = useRef(scrollKey);
   const onAtBottomChangeRef = useRef(onAtBottomChange);
   onAtBottomChangeRef.current = onAtBottomChange;
 
   const isFollowingLatest = useCallback(() => {
-    return scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST;
+    return scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST && !unreadNavigationLockedRef.current;
   }, []);
 
   const markUserInteracting = useCallback(() => {
@@ -74,7 +62,14 @@ export function useChatScrollManager({
   }, []);
 
   // Scroll to bottom (pin to latest message)
+  // NOTE: Reaching the latest message is purely a navigation action and must NEVER mark unreads as read.
   const scrollToLatest = useCallback((behavior = "auto") => {
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+      programmaticTimerRef.current = null;
+    }
+    unreadNavigationLockedRef.current = false;
+    isProgrammaticScrollRef.current = true;
     scrollStateRef.current = SCROLL_STATE.FOLLOWING_LATEST;
     pendingAnchorRef.current = null;
     pendingRestoreRef.current = null;
@@ -91,46 +86,74 @@ export function useChatScrollManager({
     if (scroller) {
       scroller.scrollTop = scroller.scrollHeight;
     }
-    onAtBottomChangeRef.current?.(true);
+    onAtBottomChangeRef.current?.(true, { fromUserScroll: false, reason: "scrollToLatest" });
+    requestAnimationFrame(() => {
+      isProgrammaticScrollRef.current = false;
+    });
   }, [virtuosoRef, scrollKey]);
 
   // Scroll to the unread messages divider without jumping to the bottom
-  const scrollToUnreadDivider = useCallback((index) => {
+  const scrollToUnreadDivider = useCallback((index, targetMessageId = null) => {
     if (index == null || index < 0 || !virtuosoRef.current) return;
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+      programmaticTimerRef.current = null;
+    }
     isInitialMountRef.current = false;
+    // Reset user-scroll flag until the user actually scrolls after jumping to unread.
+    // This prevents delayed Virtuoso scroll/resize events from flipping back to FOLLOWING_LATEST.
+    hasUserInteractedRef.current = false;
+    isProgrammaticScrollRef.current = true;
+    unreadNavigationLockedRef.current = true;
     pendingRestoreRef.current = null;
     scrollStateRef.current = SCROLL_STATE.READING_HISTORY;
     setShowScrollBtn(true);
 
+    const stableAnchor = targetMessageId
+      ? { messageId: String(targetMessageId), viewportOffset: 48 }
+      : { messageId: "unread-separator", viewportOffset: 48 };
+    pendingAnchorRef.current = stableAnchor;
+    saveScrollPosition(scrollKey, { state: SCROLL_STATE.READING_HISTORY, anchor: stableAnchor });
+
     virtuosoRef.current.scrollToIndex({
       index,
       align: "start",
+      offset: -48,
       behavior: "auto",
     });
 
     requestAnimationFrame(() => {
-      const scroller = scrollerRef.current;
-      if (!scroller) return;
-      const atBottom = checkIfAtBottom(scroller, AT_BOTTOM_THRESHOLD);
-      if (atBottom) {
-        scrollStateRef.current = SCROLL_STATE.FOLLOWING_LATEST;
-        pendingAnchorRef.current = null;
-        setShowScrollBtn(false);
-        saveScrollPosition(scrollKey, { state: SCROLL_STATE.FOLLOWING_LATEST, anchor: null });
-        onAtBottomChangeRef.current?.(true);
-      } else {
-        const anchor = findVisibleAnchor(scroller);
-        if (anchor) {
-          pendingAnchorRef.current = anchor;
-          saveScrollPosition(scrollKey, { state: SCROLL_STATE.READING_HISTORY, anchor });
+      requestAnimationFrame(() => {
+        const scroller = scrollerRef.current;
+        if (scroller && targetMessageId) {
+          const targetEl = scroller.querySelector(`[data-message-id="${targetMessageId}"]`);
+          const sepEl = scroller.querySelector('[data-message-id="unread-separator"]');
+          const anchorEl = sepEl || targetEl;
+          if (anchorEl) {
+            const scrollerRect = scroller.getBoundingClientRect();
+            const elRect = anchorEl.getBoundingClientRect();
+            if (elRect.top < scrollerRect.top + 36 || elRect.bottom > scrollerRect.bottom) {
+              scroller.scrollTop += elRect.top - scrollerRect.top - 48;
+            }
+          }
+          const visibleAnchor = findVisibleAnchor(scroller);
+          if (visibleAnchor) {
+            pendingAnchorRef.current = visibleAnchor;
+            saveScrollPosition(scrollKey, { state: SCROLL_STATE.READING_HISTORY, anchor: visibleAnchor });
+          }
         }
-        onAtBottomChangeRef.current?.(false);
-      }
+        onAtBottomChangeRef.current?.(false, { fromUserScroll: false, reason: "scrollToUnreadDivider" });
+        programmaticTimerRef.current = setTimeout(() => {
+          isProgrammaticScrollRef.current = false;
+          programmaticTimerRef.current = null;
+        }, 300);
+      });
     });
   }, [virtuosoRef, scrollKey]);
 
   // Handle user input intent (wheel, touch, keys)
   const handleUserIntent = useCallback((e) => {
+    hasUserInteractedRef.current = true;
     markUserInteracting();
 
     if (e.type === "wheel" && e.deltaY < 0) {
@@ -184,20 +207,28 @@ export function useChatScrollManager({
     const atBottom = checkIfAtBottom(scroller, AT_BOTTOM_THRESHOLD);
 
     if (atBottom) {
-      if (scrollStateRef.current !== SCROLL_STATE.FOLLOWING_LATEST) {
+      if (isProgrammaticScrollRef.current) return;
+      if (unreadNavigationLockedRef.current && !hasUserInteractedRef.current) return;
+      const wasReadingHistory = scrollStateRef.current !== SCROLL_STATE.FOLLOWING_LATEST;
+      const fromUserScroll =
+        !isInitialMountRef.current &&
+        !isProgrammaticScrollRef.current &&
+        hasUserInteractedRef.current &&
+        wasReadingHistory;
+      if (wasReadingHistory) {
+        unreadNavigationLockedRef.current = false;
         scrollStateRef.current = SCROLL_STATE.FOLLOWING_LATEST;
         pendingAnchorRef.current = null;
         setShowScrollBtn(false);
       }
       saveScrollPosition(scrollKey, { state: SCROLL_STATE.FOLLOWING_LATEST, anchor: null });
-      onAtBottomChangeRef.current?.(true);
+      onAtBottomChangeRef.current?.(true, { fromUserScroll, reason: "handleScroll" });
     } else {
       isInitialMountRef.current = false;
       if (scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST) {
         scrollStateRef.current = SCROLL_STATE.READING_HISTORY;
         setShowScrollBtn(true);
       }
-      onAtBottomChangeRef.current?.(false);
 
       // Keep visible anchor fresh while user is reading history
       if (scrollStateRef.current === SCROLL_STATE.READING_HISTORY) {
@@ -205,8 +236,11 @@ export function useChatScrollManager({
         if (anchor) {
           pendingAnchorRef.current = anchor;
           saveScrollPosition(scrollKey, { state: SCROLL_STATE.READING_HISTORY, anchor });
+        } else {
+          saveScrollPosition(scrollKey, { state: SCROLL_STATE.READING_HISTORY, anchor: pendingAnchorRef.current });
         }
       }
+      onAtBottomChangeRef.current?.(false, { fromUserScroll: false, reason: "handleScroll" });
 
       // Check pagination threshold
       if (
@@ -233,38 +267,50 @@ export function useChatScrollManager({
       scrollerRef.current.removeEventListener("scroll", handleScroll);
       scrollerRef.current.removeEventListener("wheel", handleUserIntent);
       scrollerRef.current.removeEventListener("touchmove", handleUserIntent);
+      scrollerRef.current.removeEventListener("pointerdown", handleUserIntent);
     }
     scrollerRef.current = element;
     if (element) {
       element.addEventListener("scroll", handleScroll, { passive: true });
       element.addEventListener("wheel", handleUserIntent, { passive: true });
       element.addEventListener("touchmove", handleUserIntent, { passive: true });
+      element.addEventListener("pointerdown", handleUserIntent, { passive: true });
     }
   }, [handleScroll, handleUserIntent]);
 
   // Integration with Virtuoso's atBottomStateChange callback
   const handleAtBottomStateChange = useCallback((atBottom) => {
-    if (isInitialMountRef.current || scrollStateRef.current === SCROLL_STATE.RESTORING_POSITION) return;
+    if (isInitialMountRef.current || isProgrammaticScrollRef.current || scrollStateRef.current === SCROLL_STATE.RESTORING_POSITION) return;
     if (atBottom) {
+      if (unreadNavigationLockedRef.current && !hasUserInteractedRef.current) return;
+      const wasReadingHistory = scrollStateRef.current !== SCROLL_STATE.FOLLOWING_LATEST;
+      const fromUserScroll =
+        !isProgrammaticScrollRef.current &&
+        hasUserInteractedRef.current &&
+        wasReadingHistory;
+      unreadNavigationLockedRef.current = false;
       scrollStateRef.current = SCROLL_STATE.FOLLOWING_LATEST;
       setShowScrollBtn(false);
       pendingAnchorRef.current = null;
       saveScrollPosition(scrollKey, { state: SCROLL_STATE.FOLLOWING_LATEST, anchor: null });
-      onAtBottomChangeRef.current?.(true);
+      onAtBottomChangeRef.current?.(true, { fromUserScroll, reason: "atBottomStateChange" });
     } else {
       const scroller = scrollerRef.current;
       if (scroller && !checkIfAtBottom(scroller, AT_BOTTOM_THRESHOLD)) {
         scrollStateRef.current = SCROLL_STATE.READING_HISTORY;
         setShowScrollBtn(true);
-        onAtBottomChangeRef.current?.(false);
+        const anchor = findVisibleAnchor(scroller);
+        if (anchor) pendingAnchorRef.current = anchor;
+        saveScrollPosition(scrollKey, { state: SCROLL_STATE.READING_HISTORY, anchor: pendingAnchorRef.current });
+        onAtBottomChangeRef.current?.(false, { fromUserScroll: false, reason: "atBottomStateChange" });
       }
     }
   }, [scrollKey]);
 
   // Virtuoso followOutput prop callback
   const followOutput = useCallback((isAtBottom) => {
-    // Only auto-scroll when user is actively following latest
-    if (scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST) {
+    // Only auto-scroll when user is actively following latest and not in unread navigation mode
+    if (scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST && !unreadNavigationLockedRef.current) {
       return "auto";
     }
     return false;
@@ -309,13 +355,15 @@ export function useChatScrollManager({
         if (
           scrollerRef.current &&
           pendingAnchorRef.current &&
-          scrollStateRef.current === SCROLL_STATE.READING_HISTORY
+          scrollStateRef.current === SCROLL_STATE.READING_HISTORY &&
+          !isProgrammaticScrollRef.current
         ) {
           restoreAnchorPosition(scrollerRef.current, pendingAnchorRef.current);
         }
       });
     } else if (
       scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST &&
+      !unreadNavigationLockedRef.current &&
       !isInitialMountRef.current
     ) {
       // Pinned to bottom when content expands or new message arrives while following latest
@@ -324,57 +372,49 @@ export function useChatScrollManager({
   }, []);
 
   // Reset scroll manager when active channel changes
+  // Always open at the latest message by default without clearing unread state.
   const resetForChannel = useCallback(() => {
     flushSavedScrollPositions();
-    isInitialMountRef.current = true;
-
-    const saved = getSavedScrollPosition(scrollKey);
-    const hasSavedHistory = Boolean(
-      saved?.state === SCROLL_STATE.READING_HISTORY && saved?.anchor?.messageId,
-    );
-
-    let rafId = null;
-    if (hasSavedHistory) {
-      scrollStateRef.current = SCROLL_STATE.RESTORING_POSITION;
-      pendingAnchorRef.current = saved.anchor;
-      pendingRestoreRef.current = { scrollKey, anchor: saved.anchor, attempts: 0 };
-      setShowScrollBtn(true);
-      onAtBottomChangeRef.current?.(false);
-    } else if (hasUnreadSeparator) {
-      scrollStateRef.current = SCROLL_STATE.RESTORING_POSITION;
-      pendingAnchorRef.current = { messageId: "unread-separator", viewportOffset: 12 };
-      pendingRestoreRef.current = {
-        scrollKey,
-        anchor: { messageId: "unread-separator", viewportOffset: 12 },
-        attempts: 0,
-        isUnreadFallback: true,
-      };
-      setShowScrollBtn(true);
-      onAtBottomChangeRef.current?.(false);
-    } else {
-      scrollStateRef.current = SCROLL_STATE.FOLLOWING_LATEST;
-      pendingAnchorRef.current = null;
-      pendingRestoreRef.current = null;
-      setShowScrollBtn(false);
-      rafId = requestAnimationFrame(() => {
-        if (scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST && !pendingRestoreRef.current) {
-          scrollToLatest("auto");
-        }
-      });
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+      programmaticTimerRef.current = null;
     }
+    isInitialMountRef.current = true;
+    hasUserInteractedRef.current = false;
+    isProgrammaticScrollRef.current = false;
+    unreadNavigationLockedRef.current = false;
+
+    scrollStateRef.current = SCROLL_STATE.FOLLOWING_LATEST;
+    pendingAnchorRef.current = null;
+    pendingRestoreRef.current = null;
+    setShowScrollBtn(false);
+
+    const rafId = requestAnimationFrame(() => {
+      if (
+        scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST &&
+        !unreadNavigationLockedRef.current &&
+        !pendingRestoreRef.current
+      ) {
+        scrollToLatest("auto");
+      }
+    });
 
     const initTimer = setTimeout(() => {
       isInitialMountRef.current = false;
     }, 400);
 
     return () => {
-      if (rafId != null) cancelAnimationFrame(rafId);
+      cancelAnimationFrame(rafId);
       clearTimeout(initTimer);
+      if (programmaticTimerRef.current) {
+        clearTimeout(programmaticTimerRef.current);
+        programmaticTimerRef.current = null;
+      }
       if (interactionTimeoutRef.current) {
         clearTimeout(interactionTimeoutRef.current);
       }
     };
-  }, [scrollKey, hasUnreadSeparator, scrollToLatest]);
+  }, [scrollKey, scrollToLatest]);
 
   useEffect(() => {
     if (prevScrollKeyRef.current !== scrollKey) {
@@ -393,30 +433,6 @@ export function useChatScrollManager({
       flushSavedScrollPositions();
     };
   }, []);
-
-  // If unread separator appears asynchronously during initial mount (e.g. fetchUnreads resolves)
-  // and user had no saved history position, avoid force-scrolling to bottom and jump to unread divider.
-  useEffect(() => {
-    if (
-      hasUnreadSeparator &&
-      !pendingRestoreRef.current &&
-      isInitialMountRef.current &&
-      scrollStateRef.current === SCROLL_STATE.FOLLOWING_LATEST
-    ) {
-      const saved = getSavedScrollPosition(scrollKey);
-      if (!saved || saved.state !== SCROLL_STATE.READING_HISTORY) {
-        scrollStateRef.current = SCROLL_STATE.RESTORING_POSITION;
-        pendingRestoreRef.current = {
-          scrollKey,
-          anchor: { messageId: "unread-separator", viewportOffset: 12 },
-          attempts: 0,
-          isUnreadFallback: true,
-        };
-        setShowScrollBtn(true);
-        onAtBottomChangeRef.current?.(false);
-      }
-    }
-  }, [hasUnreadSeparator, scrollKey]);
 
   // Restore saved scroll position (or unread separator) once flattenedItems has the target
   useEffect(() => {
@@ -437,6 +453,7 @@ export function useChatScrollManager({
       virtuosoRef.current.scrollToIndex({
         index,
         align: "start",
+        ...(pending.isUnreadFallback ? { offset: -48 } : {}),
         behavior: "auto",
       });
 

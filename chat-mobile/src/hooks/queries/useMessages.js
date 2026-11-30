@@ -10,6 +10,16 @@ import { useChatStore } from '../../stores/chatStore';
 import { fileAPI } from '../../services/api';
 import { orderMessageRecords } from '../../utils/messageTimeline';
 
+const mobileSendSeqByChannel = new Map();
+const mobileClientSessionId = `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+function nextMobileSendOrder(channelId) {
+  const key = String(channelId);
+  const nextSeq = (mobileSendSeqByChannel.get(key) || 0) + 1;
+  mobileSendSeqByChannel.set(key, nextSeq);
+  return { clientSessionId: mobileClientSessionId, clientSeq: nextSeq };
+}
+
 /**
  * useMessages — fetches channel messages using cursor-based pagination.
  *
@@ -137,6 +147,9 @@ export const useSendMessage = () => {
       if (videoMeta) payload.videoMeta = videoMeta;
       if (replyTo) payload.replyTo = replyTo;
       if (tempId) payload.tempId = tempId;
+      const { clientSessionId, clientSeq } = nextMobileSendOrder(channelId);
+      payload.clientSessionId = clientSessionId;
+      payload.clientSeq = clientSeq;
 
       if (options._isPendingUpload && options.optimisticAttachments && options.optimisticAttachments.length > 0) {
         const fileToUpload = options.optimisticAttachments[0];

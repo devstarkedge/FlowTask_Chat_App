@@ -114,7 +114,7 @@ export const connectSocket = async () => {
     reconnection: true,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 5000,
-    reconnectionAttempts: 5,
+    reconnectionAttempts: Infinity,
   });
 
   disposeHuddleSocket?.();
@@ -135,6 +135,11 @@ export const connectSocket = async () => {
     try {
       const { conversationPresence } = require('./conversationPresence');
       conversationPresence.reemitFocusIfNeeded();
+    } catch (_) { /* noop */ }
+
+    // Sync unread counts on connect/reconnect
+    try {
+      useChannelStore.getState().fetchUnreads?.();
     } catch (_) { /* noop */ }
   });
 
@@ -925,8 +930,8 @@ export const connectSocket = async () => {
     }
   });
 
-  // ─── Reconnect re-sync ──────────────────────────────────────────────────
-  socket.on('reconnect', () => {
+  // ─── Reconnect re-sync (Socket.IO v4 emits 'reconnect' on socket.io Manager) ─
+  socket.io.on('reconnect', () => {
     logger.info('[Socket] Reconnected, re-syncing state...');
     useChatStore.getState().setConnectionStatus('connected');
     

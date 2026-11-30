@@ -1254,6 +1254,7 @@ class MessageService {
           channelId: channelId.toString(),
           unreadCount: receipt.unreadCount,
           lastReadMessageId: receipt.lastReadMessageId ? receipt.lastReadMessageId.toString() : null,
+          messageId: messageId ? messageId.toString() : null,
         }, workspaceId);
       }
     } catch (error) {

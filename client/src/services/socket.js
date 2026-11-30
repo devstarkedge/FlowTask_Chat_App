@@ -409,7 +409,8 @@ export function connectSocket() {
         message,
         message.workspaceId || useWorkspaceStore.getState().activeWorkspaceId,
       ) === 'activity'
-      if (!isProjectActivity && activeChannelId === channelId && isChannelFollowingLatest(channelId) && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      const hasExistingUnreads = (useChannelStore.getState().unreads?.[channelId] || 0) > 0
+      if (!hasExistingUnreads && !isProjectActivity && activeChannelId === channelId && isChannelFollowingLatest(channelId) && typeof document !== 'undefined' && document.visibilityState === 'visible') {
         socket.emit('message:read', { messageId: message._id, channelId })
         useNotificationStore.getState().syncReadState({ messageId: message._id })
         const channels = useChannelStore.getState().channels
@@ -820,9 +821,9 @@ export function connectSocket() {
   socket.on(SOCKET_EVENTS.USER_PROFILE_UPDATED, handleUserProfileUpdated)
 
   // ─── Unread Events ──────────────────────────────────────────────────
-  socket.on(SOCKET_EVENTS.UNREAD_UPDATED, ({ channelId, unreadCount, lastReadMessageId }) => {
+  socket.on(SOCKET_EVENTS.UNREAD_UPDATED, ({ channelId, unreadCount, lastReadMessageId, messageId }) => {
     // UnreadManager validates against active conversation before applying update
-    unreadManager.handleUnreadUpdate({ channelId, unreadCount, lastReadMessageId })
+    unreadManager.handleUnreadUpdate({ channelId, unreadCount, lastReadMessageId, messageId })
   })
 
   // ─── Notification Events ────────────────────────────────────────────

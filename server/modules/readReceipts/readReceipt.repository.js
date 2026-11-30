@@ -1,4 +1,5 @@
 import ReadReceipt from './readReceipt.model.js';
+import Message from '../messages/Message.model.js';
 import { injectWorkspaceFilter } from '../../middleware/workspaceContext.js';
 
 /**
@@ -35,18 +36,38 @@ class ReadReceiptRepository {
    */
   async markChannelAsRead(userId, channelId, lastMessageId, workspaceId) {
     const filter = injectWorkspaceFilter({ userId, channelId, messageId: null }, workspaceId);
+    let resolvedLastMessageId = lastMessageId;
+    if (!resolvedLastMessageId) {
+      const latestMsg = await Message.findOne(
+        injectWorkspaceFilter({ channelId, isDeleted: false, threadId: null }, workspaceId),
+        { _id: 1 },
+      ).sort({ createdAt: -1, _id: -1 }).lean();
+      resolvedLastMessageId = latestMsg?._id || null;
+    }
     const updateFields = {
       lastReadAt: new Date(),
       unreadCount: 0,
       unreadMentionCount: 0,
       workspaceId,
     };
-    if (lastMessageId) {
-      updateFields.lastReadMessageId = lastMessageId;
+    if (resolvedLastMessageId) {
+      updateFields.lastReadMessageId = resolvedLastMessageId;
     }
     return ReadReceipt.findOneAndUpdate(
       filter,
       updateFields,
+      { upsert: true, returnDocument: 'after' },
+    );
+  }
+
+  /**
+   * Set explicit unread boundary and count (e.g. mark-as-unread).
+   */
+  async setUnreadBoundary(userId, channelId, lastReadMessageId, unreadCount, workspaceId) {
+    const filter = injectWorkspaceFilter({ userId, channelId, messageId: null }, workspaceId);
+    return ReadReceipt.findOneAndUpdate(
+      filter,
+      { $set: { lastReadMessageId, unreadCount, workspaceId } },
       { upsert: true, returnDocument: 'after' },
     );
   }

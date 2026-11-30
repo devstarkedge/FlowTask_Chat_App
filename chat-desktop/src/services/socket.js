@@ -812,9 +812,9 @@ export function connectSocket() {
   socket.on(SOCKET_EVENTS.USER_PROFILE_UPDATED, handleUserProfileUpdated)
 
   // ─── Unread Events ──────────────────────────────────────────────────
-  socket.on(SOCKET_EVENTS.UNREAD_UPDATED, ({ channelId, unreadCount }) => {
+  socket.on(SOCKET_EVENTS.UNREAD_UPDATED, ({ channelId, unreadCount, lastReadMessageId, messageId }) => {
     // UnreadManager validates against active conversation before applying update
-    unreadManager.handleUnreadUpdate({ channelId, unreadCount })
+    unreadManager.handleUnreadUpdate({ channelId, unreadCount, lastReadMessageId, messageId })
   })
 
   // ─── Notification Events ────────────────────────────────────────────

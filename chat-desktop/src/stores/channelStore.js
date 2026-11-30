@@ -165,8 +165,9 @@ export const useChannelStore = create(
         if (!cid) continue
           
         unreads[cid] = item.unreadCount || 0
-        if (item.lastReadMessageId) {
-          lastReadByChannel[cid] = item.lastReadMessageId
+        const normalizedLastRead = toStringId(item.lastReadMessageId)
+        if (normalizedLastRead) {
+          lastReadByChannel[cid] = normalizedLastRead
         }
 
         // If backend populated the channel details (to bypass the 60s cache during initial load), process them
@@ -193,7 +194,7 @@ export const useChannelStore = create(
         // Preserve newer socket/local updates that occurred while fetchUnreads was in flight
         const socketTimes = state._unreadSocketUpdatedAt || {}
         for (const [cid, updatedAt] of Object.entries(socketTimes)) {
-          if (updatedAt > requestStartedAt) {
+          if (updatedAt >= requestStartedAt) {
             if (state.unreads?.[cid] !== undefined) {
               mergedUnreads[cid] = state.unreads[cid]
             }
@@ -241,9 +242,10 @@ export const useChannelStore = create(
 
   setLastReadMessageId: (channelId, messageId) => {
     const id = toStringId(channelId)
-    if (!id || !messageId) return
+    const msgId = toStringId(messageId)
+    if (!id || !msgId) return
     set((state) => ({
-      lastReadByChannel: { ...state.lastReadByChannel, [id]: messageId },
+      lastReadByChannel: { ...state.lastReadByChannel, [id]: msgId },
     }))
   },
 
@@ -379,7 +381,7 @@ export const useChannelStore = create(
     if (!id) return;
     set((state) => ({
       unreads: { ...state.unreads, [id]: count },
-      ...(fromSocket
+      ...((fromSocket || count === 0)
         ? { _unreadSocketUpdatedAt: { ...state._unreadSocketUpdatedAt, [id]: Date.now() } }
         : {}),
     }))

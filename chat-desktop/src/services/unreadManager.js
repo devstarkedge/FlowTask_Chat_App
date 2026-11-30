@@ -26,6 +26,7 @@ class UnreadManager {
     this._autoMarkTimers = new Map(); // Debounce timers by channelId
     this._AUTO_MARK_DEBOUNCE_MS = 300; // Wait 300ms before marking as read
     this._seenMessageIds = new Set(); // Dedup duplicate socket message events
+    this._serverCountedMessageIds = new Set(); // Track messageIds already reflected in UNREAD_UPDATED
   }
 
   /**
@@ -61,8 +62,10 @@ class UnreadManager {
       return;
     }
 
-    // Check if user is actively viewing this conversation at the bottom
-    if (conversationPresence.isActive(channelId) && isChannelFollowingLatest(channelId)) {
+    // Check if user is actively viewing this conversation at the bottom AND has no existing unread boundary.
+    // If historical unread messages still exist, do not auto-mark them as read when a new message arrives.
+    const hasExistingUnreads = (useChannelStore.getState().unreads?.[channelId] || 0) > 0;
+    if (!hasExistingUnreads && conversationPresence.isActive(channelId) && isChannelFollowingLatest(channelId)) {
       // User is viewing this conversation — auto-mark as read
       logger.debug('User actively viewing conversation, auto-marking as read', { 
         channelId, 
@@ -87,7 +90,11 @@ class UnreadManager {
       return; // Don't increment unread
     }
 
-    // User not viewing — increment unread normally via channelStore
+    // User not viewing — increment unread normally via channelStore,
+    // unless server UNREAD_UPDATED already counted this exact messageId.
+    if (messageId && this._serverCountedMessageIds.has(String(messageId))) {
+      return;
+    }
     logger.debug('User not viewing conversation, incrementing unread', { 
       channelId, 
       messageId 
@@ -99,18 +106,29 @@ class UnreadManager {
    * Handle UNREAD_UPDATED socket event from server.
    * Validates against active conversation before applying update.
    * 
-   * @param {Object} data - { channelId, unreadCount }
+   * @param {Object} data - { channelId, unreadCount, lastReadMessageId, messageId }
    */
-  handleUnreadUpdate({ channelId, unreadCount, lastReadMessageId = null }) {
+  handleUnreadUpdate({ channelId, unreadCount, lastReadMessageId = null, messageId = null }) {
     if (!channelId) return;
+
+    if (messageId) {
+      const msgKey = String(messageId);
+      this._serverCountedMessageIds.add(msgKey);
+      if (this._serverCountedMessageIds.size > 500) {
+        const firstKey = this._serverCountedMessageIds.values().next().value;
+        this._serverCountedMessageIds.delete(firstKey);
+      }
+    }
 
     const store = useChannelStore.getState();
     if (lastReadMessageId) {
       store.setLastReadMessageId?.(channelId, lastReadMessageId);
     }
 
-    // If user is actively viewing this conversation at the bottom, ignore server's unread count
-    if (conversationPresence.isActive(channelId) && isChannelFollowingLatest(channelId)) {
+    // If user is actively viewing this conversation at the bottom AND has no existing unread boundary,
+    // ignore server's unread count and keep at 0. Otherwise preserve/apply the unread count.
+    const hasExistingUnreads = (store.unreads?.[channelId] || 0) > 0;
+    if (!hasExistingUnreads && conversationPresence.isActive(channelId) && isChannelFollowingLatest(channelId)) {
       logger.debug('Ignoring unread update for active conversation', { 
         channelId, 
         serverUnreadCount: unreadCount 
@@ -173,7 +191,7 @@ class UnreadManager {
       
       // Update local store
       const store = useChannelStore.getState();
-      store.updateUnread(channelId, 0);
+      store.updateUnread(channelId, 0, { fromSocket: true });
       if (messageId) {
         store.setLastReadMessageId?.(channelId, messageId);
       }

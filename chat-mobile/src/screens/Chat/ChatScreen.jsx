@@ -646,10 +646,11 @@ const ChatScreen = ({ route, navigation }) => {
     );
     const type = channel?.type === 'dm' ? 'dm' : 'channel';
 
-    setActiveChannel(channelId, { skipMarkRead: true });
-    conversationPresence.setActive(channelId, type);
-
-    return () => {
+    const activatePresence = () => {
+      setActiveChannel(channelId, { skipMarkRead: true });
+      conversationPresence.setActive(channelId, type);
+    };
+    const deactivatePresence = () => {
       conversationPresence.clearActive();
       // Only clear store activeChannel if it still points at this screen's channel
       const current = useChannelStore.getState().activeChannelId;
@@ -657,7 +658,17 @@ const ChatScreen = ({ route, navigation }) => {
         useChannelStore.setState({ activeChannelId: null });
       }
     };
-  }, [channelId]);
+
+    activatePresence();
+    const unsubFocus = navigation?.addListener?.('focus', activatePresence);
+    const unsubBlur = navigation?.addListener?.('blur', deactivatePresence);
+
+    return () => {
+      unsubFocus?.();
+      unsubBlur?.();
+      deactivatePresence();
+    };
+  }, [channelId, navigation]);
 
   useEffect(() => {
     if (channelId && channelAccessState === 'granted') {

@@ -320,22 +320,19 @@ export const markUnread = asyncHandler(async (req, res) => {
   });
 
   // Update read receipt
-  await readReceiptRepository.model.findOneAndUpdate(
-    { userId, channelId, workspaceId },
-    { 
-      $set: { 
-        lastReadMessageId,
-        unreadCount,
-        // We could approximate unread mentions here if needed, but 0 is safe for now
-      } 
-    },
-    { new: true, upsert: true }
+  await readReceiptRepository.setUnreadBoundary(
+    userId,
+    channelId,
+    lastReadMessageId,
+    unreadCount,
+    workspaceId,
   );
 
   // Emit updated unread count to user
   emitToUser(userId.toString(), SOCKET_EVENTS.UNREAD_UPDATED, {
-    channelId,
+    channelId: channelId.toString(),
     unreadCount,
+    lastReadMessageId: lastReadMessageId ? lastReadMessageId.toString() : null,
     unreadMentionCount: 0 // Optional: fetch exact mention count if necessary
   }, workspaceId?.toString());
 

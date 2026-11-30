@@ -29,11 +29,22 @@ let cachedFlowtaskToken = null;
 /**
  * Pre-load tokens into memory cache. Called once during auth init.
  */
-export const primeApiCache = async () => {
+export const primeApiCache = async (prefetched = null) => {
   try {
-    cachedToken = await secureGet('chat_access_token');
-    cachedWorkspaceId = await storage.getItem('active_workspace_id');
-    cachedFlowtaskToken = await secureGet('flowtask_token');
+    if (prefetched) {
+      cachedToken = prefetched.accessToken ?? cachedToken;
+      cachedWorkspaceId = prefetched.workspaceId ?? cachedWorkspaceId;
+      cachedFlowtaskToken = prefetched.flowtaskToken ?? cachedFlowtaskToken;
+      return;
+    }
+    const [token, workspaceId, flowtaskToken] = await Promise.all([
+      secureGet('chat_access_token'),
+      storage.getItem('active_workspace_id'),
+      secureGet('flowtask_token'),
+    ]);
+    cachedToken = token;
+    cachedWorkspaceId = workspaceId;
+    cachedFlowtaskToken = flowtaskToken;
   } catch {
     // Silently fail — interceptor will fall back to AsyncStorage
   }
@@ -218,11 +229,18 @@ api.interceptors.response.use(
         const updates = {};
         let updated = false;
 
+        const SKIP_PRESENCE_SCAN_KEYS = new Set([
+          'items', 'messages', 'attachments', 'fileReferences', 'reactions',
+          'replyTo', 'htmlContent', 'content', 'files', 'optimisticAttachments',
+        ]);
+
         const scan = (obj, depth = 0) => {
-          if (depth > 10) return; // Prevent infinite recursion
+          if (depth > 4) return; // Keep presence scan shallow to avoid scanning large message payloads
           if (!obj || typeof obj !== 'object') return;
           if (Array.isArray(obj)) {
-            obj.forEach(item => scan(item, depth + 1));
+            for (let i = 0; i < obj.length; i++) {
+              scan(obj[i], depth + 1);
+            }
           } else {
             const getIdStr = (id) => typeof id === 'object' ? id?._id?.toString?.() || id?.id?.toString?.() : id?.toString?.();
             const oId = getIdStr(obj._id);
@@ -244,7 +262,11 @@ api.interceptors.response.use(
                 updated = true;
               }
             }
-            Object.values(obj).forEach(val => scan(val, depth + 1));
+            for (const key of Object.keys(obj)) {
+              if (!SKIP_PRESENCE_SCAN_KEYS.has(key)) {
+                scan(obj[key], depth + 1);
+              }
+            }
           }
         };
 

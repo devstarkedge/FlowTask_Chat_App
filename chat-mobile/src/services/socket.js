@@ -15,6 +15,7 @@ import {
   removeReactionFromThreadReplyCache,
   addMessageToCache,
   updateMessageInCache,
+  updateMessageStatusInCache,
   removeMessageFromCache,
   reconcileMessageInCache,
   addReactionToMessageCache,
@@ -77,7 +78,7 @@ export const updateSocketToken = (newToken) => {
 
 export const connectSocket = async () => {
   const token = useAuthStore.getState().accessToken;
-  const workspaceId = await storage.getItem('active_workspace_id');
+  const workspaceId = useWorkspaceStore.getState().activeWorkspaceId || await storage.getItem('active_workspace_id');
 
 
   if (!token || !workspaceId) {
@@ -140,6 +141,14 @@ export const connectSocket = async () => {
     // Sync unread counts on connect/reconnect
     try {
       useChannelStore.getState().fetchUnreads?.();
+    } catch (_) { /* noop */ }
+
+    // Sync active channel messages on reconnect so missed delivery/read receipts are fetched
+    try {
+      const activeChannelId = useChannelStore.getState().activeChannelId;
+      if (activeChannelId) {
+        queryClient.client.invalidateQueries({ queryKey: queryKeys.keys.messages(activeChannelId) });
+      }
     } catch (_) { /* noop */ }
   });
 
@@ -209,7 +218,7 @@ export const connectSocket = async () => {
     const currentUserId = useAuthStore.getState().user?._id;
 
     // Clear typing for the author as soon as their message arrives (before any early returns)
-    const authorId = message?.authorId || message?.author?._id;
+    const authorId = message?.authorId?._id || message?.authorId || message?.author?._id;
     if (message?.channelId && authorId) {
       useChatStore.getState().clearTyping(message.channelId, authorId);
     }
@@ -228,6 +237,15 @@ export const connectSocket = async () => {
     if (message.threadId) return;
 
     addMessageToCache(message.channelId, message);
+
+    // Notify backend that this message was successfully delivered to this mobile client
+    if (message?._id && authorId && String(authorId) !== String(currentUserId)) {
+      const cid = message.channelId?._id || message.channelId;
+      socket.emit('message:delivered', {
+        messageId: message._id,
+        channelId: cid,
+      });
+    }
 
     // Presence-aware unread + auto-mark (parity with web UnreadManager)
     try {
@@ -302,7 +320,8 @@ export const connectSocket = async () => {
   });
 
   socket.on('message:status', ({ messageId, messageIds, channelId, status, deliveredAt, seenAt }) => {
-    // 1. Update tick marks in main chat store
+    // 1. Update tick marks in TanStack Query messages cache (source of truth for ChatScreen)
+    updateMessageStatusInCache(channelId, messageId, messageIds, status, { deliveredAt, seenAt });
     useChatStore.getState().updateMessageStatus?.(channelId, messageId, messageIds, status, { deliveredAt, seenAt });
 
     // 2. Update new chat receipts store (Message Info modal)
@@ -321,7 +340,8 @@ export const connectSocket = async () => {
 
   // Delivery receipt updates
   socket.on('message:delivered', ({ messageId, channelId, userId, deliveredAt }) => {
-    // 1. Update tick marks in main chat store
+    // 1. Update tick marks in TanStack Query messages cache
+    updateMessageStatusInCache(channelId, messageId, [messageId], 'delivered', { deliveredAt });
     try {
       const store = useChatStore.getState();
       const messages = store?.messagesByChannel?.[channelId];
@@ -341,7 +361,8 @@ export const connectSocket = async () => {
 
   // Read receipt updates
   socket.on('message:read', ({ messageId, channelId, userId, readAt }) => {
-    // 1. Update tick marks in main chat store (use 'seen' instead of 'read' to match MessageStatusTicks checks)
+    // 1. Update tick marks in TanStack Query messages cache (use 'seen' to match MessageStatusTicks)
+    updateMessageStatusInCache(channelId, messageId, [messageId], 'seen', { seenAt: readAt });
     try {
       const store = useChatStore.getState();
       const messages = store?.messagesByChannel?.[channelId];

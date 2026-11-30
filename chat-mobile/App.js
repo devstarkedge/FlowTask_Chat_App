@@ -129,9 +129,11 @@ export default function App() {
       // 1. Restore auth tokens and prime API cache
       await init();
       if (cancelled) return;
-      // 2. Now safe to init theme (API call requires auth token)
-      const subscription = await initTheme();
-      await initPrefs();
+      // 2. Init theme & prefs in parallel (non-blocking for network syncs)
+      const [subscription] = await Promise.all([
+        initTheme(),
+        initPrefs(),
+      ]);
       if (useAuthStore.getState().accessToken && useWorkspaceStore.getState().activeWorkspaceId) {
         fetchNotifPrefs();
       }

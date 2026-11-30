@@ -20,6 +20,7 @@ import {
   TextInput,
   ScrollView,
   Modal,
+  AppState,
 } from "react-native";
 import AppVideo from "./common/AppVideo";
 import { sendMediaBatch, prepareMediaFile } from "../utils/mediaSendBatch";
@@ -169,6 +170,7 @@ const MessageComposer = React.memo(function MessageComposer({
   members = [],
 }) {
   const { setDraft, getDraft, clearDraft } = useDraftStore();
+  const draftsHydrated = useDraftStore((s) => s.hasHydrated) || useDraftStore.persist?.hasHydrated?.();
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [showMediaPicker, setShowMediaPicker] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
@@ -249,20 +251,24 @@ const MessageComposer = React.memo(function MessageComposer({
   const activeWorkspaceId =
     workspaceId || useWorkspaceStore.getState().activeWorkspaceId;
 
-  const saveDraftNow = useCallback((files = pendingFiles) => {
-    if (editingMessage || !channelId || !activeWorkspaceId) return;
+  const saveDraftForContext = useCallback((targetChannelId, targetWorkspaceId, isEditing, files = pendingFilesRef.current) => {
+    if (isEditing || !targetChannelId || !targetWorkspaceId) return;
     const { html, text: plain } = latestContentRef.current;
     const plainContent = (plain || stripHtml(html)).trim();
     const hasFiles = Array.isArray(files) && files.length > 0;
-    
+
     if (plainContent || hasFiles) {
-      setDraft(channelId, html || markdownToHtml(plainContent), plainContent, activeWorkspaceId, null, { pendingFiles: files });
+      setDraft(targetChannelId, html || markdownToHtml(plainContent), plainContent, targetWorkspaceId, null, { pendingFiles: files });
       lastSavedRef.current = (html || '').trim();
     } else {
-      clearDraft(channelId, activeWorkspaceId, null);
+      clearDraft(targetChannelId, targetWorkspaceId, null);
       lastSavedRef.current = '';
     }
-  }, [channelId, activeWorkspaceId, setDraft, clearDraft, pendingFiles, editingMessage]);
+  }, [setDraft, clearDraft]);
+
+  const saveDraftNow = useCallback((files = pendingFilesRef.current) => {
+    saveDraftForContext(channelId, activeWorkspaceId, Boolean(editingMessage), files);
+  }, [channelId, activeWorkspaceId, editingMessage, saveDraftForContext]);
 
   // ─── Draft restore on channel change ─────────────────────────────────────
   useEffect(() => {
@@ -314,9 +320,11 @@ const MessageComposer = React.memo(function MessageComposer({
     const draft = getDraft(channelId, activeWorkspaceId, null);
     if (draft) {
       const html = draft.html || markdownToHtml(draft.text || '');
-      latestContentRef.current = { html, text: draft.text || stripHtml(html) };
+      const plain = draft.text || stripHtml(html);
+      latestContentRef.current = { html, text: plain };
+      lastSavedRef.current = (html || '').trim();
       onChangeText(html);
-      editorRef.current?.setContent(html, latestContentRef.current.text);
+      editorRef.current?.setContent(html, plain);
       
       if (draft.pendingFiles && draft.pendingFiles.length > 0) {
         // Any previously 'uploading' files should now be marked as 'failed' (interrupted) so they can be retried
@@ -330,15 +338,42 @@ const MessageComposer = React.memo(function MessageComposer({
       } else {
         setPendingFiles([]);
       }
-    } else {
+    } else if (!latestContentRef.current.text && pendingFilesRef.current.length === 0) {
       latestContentRef.current = { html: '', text: '' };
+      lastSavedRef.current = '';
       onChangeText('');
       editorRef.current?.clear();
       setPendingFiles([]);
     }
-  }, [channelId, editingMessage, activeWorkspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [channelId, editingMessage, activeWorkspaceId, draftsHydrated]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ─── Draft auto-save (800ms debounce for text) ───────────────────────────
+  // ─── Flush draft on channel switch, unmount, and app backgrounding ────────
+  useEffect(() => {
+    const targetChannelId = channelId;
+    const targetWorkspaceId = activeWorkspaceId;
+    const isEditing = Boolean(editingMessage);
+
+    const flush = () => {
+      if (draftTimerRef.current) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
+      saveDraftForContext(targetChannelId, targetWorkspaceId, isEditing, pendingFilesRef.current);
+    };
+
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        flush();
+      }
+    });
+
+    return () => {
+      appSub.remove();
+      flush();
+    };
+  }, [channelId, activeWorkspaceId, editingMessage, saveDraftForContext]);
+
+  // ─── Draft auto-save (300ms debounce for text) ───────────────────────────
   useEffect(() => {
     if (editingMessage) return;
 
@@ -351,11 +386,15 @@ const MessageComposer = React.memo(function MessageComposer({
     if (signature === lastSavedRef.current) return;
 
     draftTimerRef.current = setTimeout(() => {
-      saveDraftNow(pendingFiles);
-    }, 800);
+      draftTimerRef.current = null;
+      saveDraftNow(pendingFilesRef.current);
+    }, 300);
 
     return () => {
-      if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+      if (draftTimerRef.current) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
     };
   }, [text, channelId, editingMessage, activeWorkspaceId, pendingFiles, saveDraftNow]);
 
@@ -407,12 +446,12 @@ const MessageComposer = React.memo(function MessageComposer({
   }, []);
 
   const handleBlur = useCallback(() => {
-    setIsFocused(false);
+    saveDraftNow(pendingFilesRef.current);
     if (typingTimeoutRef.current) {
       clearTimeout(typingTimeoutRef.current);
       emitTyping(channelId, false);
     }
-  }, [channelId]);
+  }, [channelId, saveDraftNow]);
 
   const handleMentionSelect = useCallback(
     (member) => {
@@ -439,9 +478,9 @@ const MessageComposer = React.memo(function MessageComposer({
     await pendingPasteRef.current;
     if (sendLock.current) return;
     const filesToSend = pendingFilesRef.current;
-    const fromEditor = editorRef.current?.getContent?.() || latestContentRef.current;
-    let htmlContent = (fromEditor.html || text || '').trim();
-    let plainContent = (fromEditor.text || stripHtml(htmlContent)).trim();
+    const fromEditor = editorRef.current?.getContent?.();
+    let htmlContent = (fromEditor?.html || latestContentRef.current.html || text || '').trim();
+    let plainContent = (fromEditor?.text || latestContentRef.current.text || stripHtml(htmlContent)).trim();
     if (htmlContent && !/<[a-z][\s\S]*>/i.test(htmlContent)) {
       plainContent = htmlContent.trim();
       htmlContent = markdownToHtml(plainContent);
@@ -1117,7 +1156,7 @@ const MessageComposer = React.memo(function MessageComposer({
             </View>
 
             <View style={styles.sideButtons}>
-              {stripHtml(text).trim() || pendingFiles.length > 0 ?  (
+              {stripHtml(text || latestContentRef.current.html || latestContentRef.current.text).trim() || pendingFiles.length > 0 ?  (
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                   <TouchableOpacity
                     style={[styles.iconButton, { padding: moderateScale(4), marginRight: moderateScale(4) }]}

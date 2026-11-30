@@ -19,29 +19,37 @@ export const useAuthStore = create((set, get) => ({
   // Initialize store from storage
   init: async () => {
     try {
-      let accessToken = await secureGet('chat_access_token');
-      const refreshToken = await secureGet('chat_refresh_token');
-      const userJson = await storage.getItem('chat_user');
+      const [storedAccessToken, refreshToken, userJson, activeWorkspaceId, flowtaskToken] = await Promise.all([
+        secureGet('chat_access_token'),
+        secureGet('chat_refresh_token'),
+        storage.getItem('chat_user'),
+        storage.getItem('active_workspace_id'),
+        secureGet('flowtask_token'),
+      ]);
+      let accessToken = storedAccessToken;
       const user = userJson ? JSON.parse(userJson) : null;
+
+      // Prime the synchronous API interceptor cache immediately from parallel reads
+      await primeApiCache({ accessToken, workspaceId: activeWorkspaceId, flowtaskToken });
 
       // Check if access token is expired or expiring soon on app launch
       if (accessToken && refreshToken) {
         try {
           const { isTokenExpiringSoon, refreshAccessTokenSilently, scheduleNextRefresh } = require('../services/tokenRefreshScheduler');
-          if (isTokenExpiringSoon(accessToken, 60)) {
-            // Token is expired or expiring within 60s: refresh silently before initializing
+          if (isTokenExpiringSoon(accessToken, 0)) {
+            // Already expired: refresh before marking initialized
             const renewedToken = await refreshAccessTokenSilently().catch(() => null);
             if (renewedToken) {
               accessToken = renewedToken;
             }
+          } else if (isTokenExpiringSoon(accessToken, 60)) {
+            // Expiring soon but still valid: refresh in background without blocking startup
+            refreshAccessTokenSilently().catch(() => {});
           } else {
             scheduleNextRefresh(accessToken);
           }
         } catch (_) {}
       }
-      
-      // Prime the synchronous API interceptor cache
-      await primeApiCache();
 
       set({ 
         accessToken, 

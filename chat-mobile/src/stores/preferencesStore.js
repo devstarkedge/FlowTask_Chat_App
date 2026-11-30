@@ -61,15 +61,16 @@ export const usePreferencesStore = create(
       },
       
       init: async () => {
-        try {
-          // First hydrate from backend to sync cross-device
-          const response = await api.get('/users/preferences');
-          if (response.data && response.data.success) {
-            set((state) => ({ ...state, ...response.data.data }));
-          }
-        } catch (e) {
-          // If network fails, Zustand persist layer handles local cache automatically
-        }
+        // Hydrate from backend in background so startup is never blocked
+        api.get('/users/preferences')
+          .then((response) => {
+            if (response.data && response.data.success) {
+              set((state) => ({ ...state, ...response.data.data }));
+            }
+          })
+          .catch(() => {
+            // If network fails, Zustand persist layer handles local cache automatically
+          });
       },
     }),
     {

@@ -160,8 +160,13 @@ const ChatScreen = ({ route, navigation }) => {
   );
   const [channelAccessState, setChannelAccessState] = useState('checking');
   useEffect(() => {
-    setChannelAccessState('checking');
+    setChannelAccessState(messagesData?.pages?.length > 0 ? 'granted' : 'checking');
   }, [channelId, activeWorkspaceId]);
+  useEffect(() => {
+    if (messagesData?.pages?.length > 0 && channelAccessState === 'checking') {
+      setChannelAccessState('granted');
+    }
+  }, [messagesData?.pages?.length, channelAccessState]);
   const { data: channelMembers = [], error: channelMembersError } = useChannelMembers(channelId, {
     enabled: Boolean(channelId && activeWorkspaceId) && (knownChannelInWorkspace || channelAccessState === 'granted'),
   });
@@ -580,6 +585,13 @@ const ChatScreen = ({ route, navigation }) => {
       // messages are never re-fetched and the chat stays stale.
       try {
         if (!activeWorkspaceId) return;
+        const queryState = queryClient.getQueryState(queryKeys.messages(channelId));
+        const hasCachedPages = (queryState?.data?.pages?.length || 0) > 0;
+        const isStale = !queryState || queryState.isInvalidated || (Date.now() - (queryState.dataUpdatedAt || 0) > 30 * 1000);
+        if (hasCachedPages && !isStale) {
+          setChannelAccessState('granted');
+          return;
+        }
         const result = await refetchMessages();
         const fetchErr = result?.error;
         if (cancelled) return;
@@ -633,10 +645,11 @@ const ChatScreen = ({ route, navigation }) => {
   useEffect(() => {
     if (!channelId) return;
 
-    // Reset any in-progress edit or reply when switching conversations
+    // Reset any in-progress edit or reply when switching conversations.
+    // Do NOT clear `text` here — MessageComposer restores the per-conversation draft
+    // (or clears the composer if none exists) in its own channelId effect.
     setEditingMessage(null);
     setReplyingTo(null);
-    setText("");
 
     const { conversationPresence } = require('../../services/conversationPresence');
     const setActiveChannel = useChannelStore.getState().setActiveChannel;
@@ -883,6 +896,15 @@ const ChatScreen = ({ route, navigation }) => {
     channelId, channelName, maxBubbleWidth, showMessageActions, addReaction,
     removeReaction, setEmojiPickerTarget, navigation, handleReplyPreviewPress
   ]);
+
+  const flatListExtraData = useMemo(
+    () => ({ highlightedMessageId, searchQuery, searchResults, currentMatch, colors }),
+    [highlightedMessageId, searchQuery, searchResults, currentMatch, colors]
+  );
+  const messageKeyExtractor = useCallback(
+    (item, index) => String(item._id || item.tempId || item.clientMessageId || `missing-message-${index}`),
+    []
+  );
 
   return (
     <AppScreen 
@@ -1134,10 +1156,14 @@ const ChatScreen = ({ route, navigation }) => {
             ref={flatListRef}
             style={{ flex: 1 }}
             data={displayedMessages}
-            extraData={{ highlightedMessageId, searchQuery, searchResults, currentMatch, colors }}
+            extraData={flatListExtraData}
             renderItem={renderMessage}
-            keyExtractor={(item, index) => String(item._id || item.tempId || item.clientMessageId || `missing-message-${index}`)}
+            keyExtractor={messageKeyExtractor}
             inverted
+            initialNumToRender={15}
+            maxToRenderPerBatch={10}
+            windowSize={11}
+            removeClippedSubviews={Platform.OS === 'android'}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerStyle={[styles.messageList, { flexGrow: 1 }]}
@@ -1265,7 +1291,7 @@ const ChatScreen = ({ route, navigation }) => {
             } : old)}
             replyingTo={replyingTo}
             editingMessage={editingMessage}
-            onCancelReply={() => { setReplyingTo(null); setText(""); }}
+            onCancelReply={() => { setReplyingTo(null); }}
             onCancelEdit={() => { setEditingMessage(null); setText(""); }}
           />
         </View>

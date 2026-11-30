@@ -4,6 +4,11 @@ import storage from '../services/storage';
 
 const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
+function getCurrentUserId() {
+  const user = require('./authStore').useAuthStore.getState().user;
+  return user?._id || user?.id || null;
+}
+
 export const getDraftKey = (channelId, workspaceId, threadId, userId) => {
   if (!channelId || !workspaceId || !userId) return null;
   const threadKey = threadId || 'root';
@@ -52,9 +57,12 @@ export const useDraftStore = create(
     (set, get) => ({
       drafts: {},
       draftCount: 0,
+      hasHydrated: false,
+
+      setHasHydrated: (value) => set({ hasHydrated: Boolean(value) }),
 
       setDraft: (channelId, html, text, workspaceId, threadId, metadata = {}) => {
-        const userId = require('./authStore').useAuthStore.getState().user?._id;
+        const userId = getCurrentUserId();
         const key = getDraftKey(channelId, workspaceId, threadId, userId);
         if (!key) return;
 
@@ -89,7 +97,7 @@ export const useDraftStore = create(
       },
 
       getDraft: (channelId, workspaceId, threadId) => {
-        const userId = require('./authStore').useAuthStore.getState().user?._id;
+        const userId = getCurrentUserId();
         const key = getDraftKey(channelId, workspaceId, threadId, userId);
         if (!key) return null;
 
@@ -105,7 +113,7 @@ export const useDraftStore = create(
       },
 
       clearDraft: (channelId, workspaceId, threadId) => {
-        const userId = require('./authStore').useAuthStore.getState().user?._id;
+        const userId = getCurrentUserId();
         const key = getDraftKey(channelId, workspaceId, threadId, userId);
         if (!key) return;
 
@@ -121,13 +129,13 @@ export const useDraftStore = create(
       },
 
       fetchDrafts: async (workspaceId) => {
-        const userId = require('./authStore').useAuthStore.getState().user?._id;
+        const userId = getCurrentUserId();
         const count = countWorkspaceDrafts(get().drafts, workspaceId, userId);
         set({ draftCount: count });
       },
 
       clearWorkspaceDrafts: (workspaceId) => {
-        const userId = require('./authStore').useAuthStore.getState().user?._id;
+        const userId = getCurrentUserId();
         const wsPrefix = `${userId}:${workspaceId}:`;
         set((state) => ({
           drafts: Object.fromEntries(
@@ -160,6 +168,7 @@ export const useDraftStore = create(
       partialize: (state) => ({ drafts: state.drafts }),
       onRehydrateStorage: () => (state) => {
         state?.cleanupExpired();
+        state?.setHasHydrated(true);
       },
     }
   )

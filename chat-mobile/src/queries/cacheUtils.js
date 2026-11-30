@@ -3,6 +3,152 @@ import { queryClient } from './queryClient';
 import { queryKeys } from './queryKeys';
 import { orderMessageRecords } from '../utils/messageTimeline';
 
+const STATUS_RANK = {
+  pending: 0,
+  sent: 1,
+  delivered: 2,
+  seen: 3,
+  read: 3,
+};
+
+const pendingStatusUpdates = new Map();
+const PENDING_STATUS_TTL_MS = 60 * 1000;
+
+export function normalizeMessageStatus(status) {
+  if (status === 'read') return 'seen';
+  return status || 'sent';
+}
+
+function getStatusRank(msg) {
+  if (!msg) return -1;
+  if (msg.pending) return STATUS_RANK.pending;
+  if (msg.seenAt || msg.status === 'seen' || msg.status === 'read') return STATUS_RANK.seen;
+  if (msg.deliveredAt || msg.status === 'delivered') return STATUS_RANK.delivered;
+  if (msg.status && STATUS_RANK[msg.status] !== undefined) return STATUS_RANK[msg.status];
+  return STATUS_RANK.sent;
+}
+
+export function mergeMessageStatus(existingMsg, incomingMsg) {
+  if (!existingMsg) return incomingMsg;
+  if (!incomingMsg) return existingMsg;
+
+  const existingRank = getStatusRank(existingMsg);
+  const incomingRank = getStatusRank(incomingMsg);
+
+  const deliveredAt = incomingMsg.deliveredAt || existingMsg.deliveredAt || undefined;
+  const seenAt = incomingMsg.seenAt || existingMsg.seenAt || undefined;
+
+  if (existingRank > incomingRank) {
+    return {
+      ...incomingMsg,
+      status: normalizeMessageStatus(existingMsg.status || (existingRank >= STATUS_RANK.seen ? 'seen' : 'delivered')),
+      ...(deliveredAt ? { deliveredAt } : {}),
+      ...(seenAt ? { seenAt } : {}),
+    };
+  }
+
+  return {
+    ...incomingMsg,
+    status: normalizeMessageStatus(incomingMsg.status || (incomingRank >= STATUS_RANK.seen ? 'seen' : incomingRank >= STATUS_RANK.delivered ? 'delivered' : 'sent')),
+    ...(deliveredAt ? { deliveredAt } : {}),
+    ...(seenAt ? { seenAt } : {}),
+  };
+}
+
+function recordPendingStatus(messageId, status, timestamps = {}) {
+  if (!messageId) return;
+  const key = String(messageId);
+  const prev = pendingStatusUpdates.get(key);
+  const nextRank = STATUS_RANK[normalizeMessageStatus(status)] ?? 1;
+  const prevRank = prev ? (STATUS_RANK[normalizeMessageStatus(prev.status)] ?? 1) : -1;
+
+  pendingStatusUpdates.set(key, {
+    status: nextRank >= prevRank ? normalizeMessageStatus(status) : prev.status,
+    deliveredAt: timestamps.deliveredAt || prev?.deliveredAt,
+    seenAt: timestamps.seenAt || prev?.seenAt,
+    ts: Date.now(),
+  });
+
+  if (pendingStatusUpdates.size > 200) {
+    const now = Date.now();
+    for (const [k, v] of pendingStatusUpdates.entries()) {
+      if (now - v.ts > PENDING_STATUS_TTL_MS) pendingStatusUpdates.delete(k);
+    }
+  }
+}
+
+export function consumePendingStatus(messageId) {
+  if (!messageId) return null;
+  const key = String(messageId);
+  const entry = pendingStatusUpdates.get(key);
+  if (!entry) return null;
+  pendingStatusUpdates.delete(key);
+  if (Date.now() - entry.ts > PENDING_STATUS_TTL_MS) return null;
+  return entry;
+}
+
+export const updateMessageStatusInCache = (channelId, messageId, messageIds, status, timestamps = {}) => {
+  const normalizedStatus = normalizeMessageStatus(status);
+  const targetIds = new Set(
+    (Array.isArray(messageIds) && messageIds.length > 0 ? messageIds : messageId ? [messageId] : [])
+      .filter(Boolean)
+      .map(String)
+  );
+  if (targetIds.size === 0) return;
+
+  const applyToPages = (queryKey, oldData) => {
+    if (!oldData?.pages) return false;
+    let matchedAny = false;
+    const newPages = oldData.pages.map((page) => {
+      let pageChanged = false;
+      const newItems = page.items.map((m) => {
+        if (!targetIds.has(String(m._id))) return m;
+        matchedAny = true;
+        const merged = mergeMessageStatus(m, {
+          ...m,
+          pending: false,
+          status: normalizedStatus,
+          ...(timestamps.deliveredAt ? { deliveredAt: timestamps.deliveredAt } : {}),
+          ...(timestamps.seenAt ? { seenAt: timestamps.seenAt } : {}),
+        });
+        if (
+          merged.status === m.status &&
+          merged.deliveredAt === m.deliveredAt &&
+          merged.seenAt === m.seenAt &&
+          merged.pending === m.pending
+        ) {
+          return m;
+        }
+        pageChanged = true;
+        return merged;
+      });
+      return pageChanged ? { ...page, items: newItems } : page;
+    });
+
+    if (newPages.some((p, idx) => p !== oldData.pages[idx])) {
+      queryClient.setQueryData(queryKey, { ...oldData, pages: newPages });
+    }
+    return matchedAny;
+  };
+
+  let found = false;
+  if (channelId) {
+    const queryKey = queryKeys.messages(String(channelId));
+    found = applyToPages(queryKey, queryClient.getQueryData(queryKey));
+  } else {
+    const queries = queryClient.getQueriesData({ queryKey: ['messages'] });
+    for (const [qk, data] of queries) {
+      if (applyToPages(qk, data)) found = true;
+    }
+  }
+
+  if (!found) {
+    for (const id of targetIds) {
+      recordPendingStatus(id, normalizedStatus, timestamps);
+    }
+  }
+};
+
 export const updateThreadReplyInCache = (replyId, updates) => {
   const queries = queryClient.getQueriesData({ queryKey: ['threadReplies'] });
   queries.forEach(([queryKey, oldData]) => {
@@ -150,19 +296,24 @@ export const reconcileMessageInCache = (channelId, tempId, serverMessage) => {
   // Replace the optimistic entry (matched by tempId or by real server _id)
   // and remove any duplicate that may have already arrived via the socket.
   const serverIdStr = String(serverMessage._id);
+  const bufferedStatus = consumePendingStatus(serverIdStr);
+  const enrichedServerMessage = bufferedStatus
+    ? mergeMessageStatus(serverMessage, { ...serverMessage, ...bufferedStatus })
+    : serverMessage;
   let reconciled = false;
 
   const newPages = oldData.pages.map(page => {
     // First pass: find the optimistic item and replace it
     const newItems = page.items
       .map(m => {
-        if (m._id === tempId) {
+        if (m._id === tempId || String(m._id) === serverIdStr) {
           reconciled = true;
+          const merged = mergeMessageStatus(m, enrichedServerMessage);
           return { 
-            ...serverMessage, 
+            ...merged, 
             pending: false, 
             tempId,
-            optimisticAttachments: m.optimisticAttachments || serverMessage.optimisticAttachments 
+            optimisticAttachments: m.optimisticAttachments || enrichedServerMessage.optimisticAttachments 
           };
         }
         return m;
@@ -184,7 +335,7 @@ export const reconcileMessageInCache = (channelId, tempId, serverMessage) => {
       if (!alreadyPresent) {
         newPages[0] = {
           ...firstPage,
-          items: orderMessageRecords([...firstPage.items, { ...serverMessage, pending: false, tempId }]),
+          items: orderMessageRecords([...firstPage.items, { ...enrichedServerMessage, pending: false, tempId }]),
         };
       }
     }

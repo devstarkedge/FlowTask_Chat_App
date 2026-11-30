@@ -6,6 +6,8 @@ import { useAuthStore } from './authStore';
 import api from '../services/api';
 import logger from '../utils/logger';
 
+const inFlightThreadRequests = new Map();
+
 export const useThreadStore = create(
   persist(
     (set, get) => ({
@@ -25,41 +27,50 @@ export const useThreadStore = create(
           logger.warn('[ThreadStore] Skipping fetchThreads — no active workspace');
           return;
         }
+        const requestKey = `${workspaceId}:${contextVersion}:${page}`;
+        if (inFlightThreadRequests.has(requestKey)) {
+          return inFlightThreadRequests.get(requestKey);
+        }
+
         // Only show global loading on first page
         if (page === 1 && !silent) set({ isLoading: true });
-        try {
-          const { data } = await threadAPI.getMyThreads({ page, limit: 20 });
-          if (resolveWorkspaceId() !== workspaceId || getWorkspaceContextVersion() !== contextVersion) return;
-          const raw = data.data?.threads || [];
-          
-          set((state) => {
-            const existing = page === 1 ? [] : state.threads;
-            const merged = [...existing, ...raw];
-            // Deduplicate and ensure sorted by lastReplyAt descending
-            const threads = Array.from(new Map(merged.map(t => [t._id, t])).values())
-              .sort((a, b) => {
-                const dateA = new Date(a.lastReplyAt || a.createdAt);
-                const dateB = new Date(b.lastReplyAt || b.createdAt);
-                return dateB - dateA;
-              });
-            const unreadCount = threads.filter(t => t.hasUnread).length;
+        const promise = (async () => {
+          try {
+            const { data } = await threadAPI.getMyThreads({ page, limit: 20 });
+            if (resolveWorkspaceId() !== workspaceId || getWorkspaceContextVersion() !== contextVersion) return;
+            const raw = data.data?.threads || [];
             
-            return { 
-              threads, 
-              unreadThreadCount: unreadCount, 
-              threadsPage: page,
-              threadsHasMore: raw.length >= 20, // If we got 20 or more, assume there's more
-              isLoading: false 
-            };
-          });
-        } catch (error) {
-          if (resolveWorkspaceId() !== workspaceId || getWorkspaceContextVersion() !== contextVersion) return;
-          set({ isLoading: false });
-          if (page === 1) {
-            set({ threads: [], unreadThreadCount: 0 });
+            set((state) => {
+              const existing = page === 1 ? [] : state.threads;
+              const merged = [...existing, ...raw];
+              // Deduplicate and ensure sorted by lastReplyAt descending
+              const threads = Array.from(new Map(merged.map(t => [t._id, t])).values())
+                .sort((a, b) => {
+                  const dateA = new Date(a.lastReplyAt || a.createdAt);
+                  const dateB = new Date(b.lastReplyAt || b.createdAt);
+                  return dateB - dateA;
+                });
+              const unreadCount = threads.filter(t => t.hasUnread).length;
+              
+              return { 
+                threads, 
+                unreadThreadCount: unreadCount, 
+                threadsPage: page,
+                threadsHasMore: raw.length >= 20, // If we got 20 or more, assume there's more
+                isLoading: false 
+              };
+            });
+          } catch (error) {
+            if (resolveWorkspaceId() !== workspaceId || getWorkspaceContextVersion() !== contextVersion) return;
+            set({ isLoading: false });
+            logger.error('Failed to fetch threads:', error);
+          } finally {
+            inFlightThreadRequests.delete(requestKey);
           }
-          logger.error('Failed to fetch threads:', error);
-        }
+        })();
+
+        inFlightThreadRequests.set(requestKey, promise);
+        return promise;
       },
 
       setActiveThread: (threadId) => {

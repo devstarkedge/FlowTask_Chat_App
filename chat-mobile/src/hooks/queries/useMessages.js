@@ -9,6 +9,7 @@ import { enqueueMessage } from '../../services/offlineQueue';
 import { useChatStore } from '../../stores/chatStore';
 import { fileAPI } from '../../services/api';
 import { orderMessageRecords } from '../../utils/messageTimeline';
+import { mergeMessageStatus, consumePendingStatus } from '../../queries/cacheUtils';
 
 const mobileSendSeqByChannel = new Map();
 const mobileClientSessionId = `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -73,7 +74,11 @@ export const useMessages = (channelId, options = {}) => {
 
         if (pageIndex !== -1 && existingData.pages[pageIndex]?.items) {
           const existingItems = existingData.pages[pageIndex].items;
+          const existingById = new Map(existingItems.filter(m => m._id).map(m => [String(m._id), m]));
           const apiIds = new Set(apiMessages.map(m => String(m._id)));
+
+          // Preserve higher monotonic delivery/read status from live socket events if API is slightly stale
+          apiMessages = apiMessages.map(m => mergeMessageStatus(existingById.get(String(m._id)), m));
 
           // Keep items that:
           // 1. Are still pending (optimistic, not yet confirmed by server)
@@ -316,19 +321,25 @@ export const useSendMessage = () => {
       // Replace the optimistic (tempId) entry with the confirmed server message.
       // We match on either tempId (normal case) or the real _id (if the socket ACK
       // already reconciled it before onSuccess fired).
+      const bufferedStatus = serverMessage._id ? consumePendingStatus(serverMessage._id) : null;
+      const enrichedServerMessage = bufferedStatus
+        ? mergeMessageStatus(serverMessage, { ...serverMessage, ...bufferedStatus })
+        : serverMessage;
+
       queryClient.setQueryData(queryKeys.messages(channelId), (old) => {
         if (!old?.pages) return old;
 
         let replaced = false;
         const newPages = old.pages.map(page => {
           const newItems = page.items.map(m => {
-            if (m._id === tempId || (serverMessage._id && String(m._id) === String(serverMessage._id))) {
+            if (m._id === tempId || (enrichedServerMessage._id && String(m._id) === String(enrichedServerMessage._id))) {
               replaced = true;
+              const merged = mergeMessageStatus(m, enrichedServerMessage);
               return { 
-                ...serverMessage, 
+                ...merged, 
                 pending: false, 
                 tempId,
-                optimisticAttachments: m.optimisticAttachments || serverMessage.optimisticAttachments 
+                optimisticAttachments: m.optimisticAttachments || enrichedServerMessage.optimisticAttachments 
               };
             }
             return m;
@@ -342,12 +353,12 @@ export const useSendMessage = () => {
           const firstPage = newPages[0];
           if (firstPage) {
             const alreadyPresent = firstPage.items.some(
-              m => String(m._id) === String(serverMessage._id)
+              m => String(m._id) === String(enrichedServerMessage._id)
             );
             if (!alreadyPresent) {
               newPages[0] = {
                 ...firstPage,
-                items: orderMessageRecords([...firstPage.items, { ...serverMessage, pending: false, tempId }]),
+                items: orderMessageRecords([...firstPage.items, { ...enrichedServerMessage, pending: false, tempId }]),
               };
             }
           }

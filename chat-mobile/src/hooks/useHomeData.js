@@ -45,6 +45,8 @@ export const useHomeData = (navigation) => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [departments, setDepartments] = useState([]);
+  const hasDepartmentsRef = useRef(false);
+  hasDepartmentsRef.current = departments.length > 0;
   const [sectionsExpanded, setSectionsExpanded] = useState({
     unreads: true,
     starred: true,
@@ -75,32 +77,40 @@ export const useHomeData = (navigation) => {
     });
   }, []);
 
+  const lastLoadAtRef = useRef(0);
+
   const loadData = useCallback((options = {}) => {
     const silent = options?.silent === true;
+    const force = options?.force === true;
     const workspaceId = activeWorkspace?._id;
     const contextVersion = getWorkspaceContextVersion();
     if (!workspaceId) return Promise.resolve();
+    const now = Date.now();
+    if (!force && silent && now - lastLoadAtRef.current < 15000) {
+      return Promise.resolve();
+    }
+    lastLoadAtRef.current = now;
     setError(null);
 
     const channelFetchOptions = silent ? { silent: true } : undefined;
     const threadFetchOptions = silent ? { silent: true } : undefined;
     
     const promises = [
-      fetchChannels?.(channelFetchOptions).catch((err) => {
+      (!silent || force) ? fetchChannels?.(channelFetchOptions).catch((err) => {
         if (activeWorkspaceIdRef.current === workspaceId && getWorkspaceContextVersion() === contextVersion) setError(err.message);
-      }),
+      }) : Promise.resolve(),
       fetchThreads?.(1, threadFetchOptions).catch(console.error),
       fetchSavedMessages?.().catch(console.error),
       fetchDrafts?.(activeWorkspace?._id).catch(console.error),
       fetchScheduledMessages?.().catch(console.error),
-      fetchCategories?.().catch(console.error),
-      categoryAPI.getDepartments()
+      (!silent || force) ? fetchCategories?.().catch(console.error) : Promise.resolve(),
+      (!silent || force || !hasDepartmentsRef.current) ? categoryAPI.getDepartments()
         .then(res => {
           if (activeWorkspaceIdRef.current === workspaceId && getWorkspaceContextVersion() === contextVersion && res.data && res.data.data) {
             setDepartments(res.data.data);
           }
         })
-        .catch(console.error)
+        .catch(console.error) : Promise.resolve()
     ];
 
     return Promise.all(promises);
@@ -115,6 +125,9 @@ export const useHomeData = (navigation) => {
 
   useEffect(() => {
     setDepartments([]);
+  }, [activeWorkspace?._id]);
+
+  useEffect(() => {
     loadData();
   }, [loadData]);
 
@@ -129,7 +142,7 @@ export const useHomeData = (navigation) => {
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await loadData({ silent: true });
+      await loadData({ silent: true, force: true });
     } finally {
       setRefreshing(false);
     }

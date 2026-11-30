@@ -45,43 +45,45 @@ export const useThemeStore = create((set, get) => ({
       set({ isInitialized: true });
     }
 
-    // Fetch theme from backend (only if authenticated)
-    try {
-      const { useAuthStore } = await import('./authStore');
-      const token = useAuthStore.getState().accessToken;
-      if (token) {
-        const response = await api.get('/users/preferences/theme');
-        if (response.data?.success && response.data.data?.theme) {
-          let serverTheme = response.data.data.theme;
-          if (typeof serverTheme === 'string') {
-            try {
-              serverTheme = JSON.parse(serverTheme);
-            } catch (e) {
-              logger.warn('Failed to parse server theme string:', e);
+    // Fetch theme from backend in background (non-blocking)
+    (async () => {
+      try {
+        const { useAuthStore } = await import('./authStore');
+        const token = useAuthStore.getState().accessToken;
+        if (token) {
+          const response = await api.get('/users/preferences/theme');
+          if (response.data?.success && response.data.data?.theme) {
+            let serverTheme = response.data.data.theme;
+            if (typeof serverTheme === 'string') {
+              try {
+                serverTheme = JSON.parse(serverTheme);
+              } catch (e) {
+                logger.warn('Failed to parse server theme string:', e);
+              }
+            }
+            if (serverTheme && (serverTheme.mode || serverTheme.accentColor || serverTheme.customColor || serverTheme.customColors)) {
+              const mode = serverTheme.mode || get().mode;
+              const accentColor = serverTheme.accentColor || get().accentColor;
+              const customColor =
+                serverTheme.customColor ||
+                serverTheme.customColors?.primary ||
+                get().customColor;
+              const effectiveTheme = getEffectiveTheme(mode);
+              set({
+                mode, 
+                accentColor,
+                customColor,
+                effectiveTheme,
+                colors: getTheme(effectiveTheme, accentColor, customColor, null),
+              });
+              await get().saveToStorage();
             }
           }
-          if (serverTheme && (serverTheme.mode || serverTheme.accentColor || serverTheme.customColor || serverTheme.customColors)) {
-            const mode = serverTheme.mode || get().mode;
-            const accentColor = serverTheme.accentColor || get().accentColor;
-            const customColor =
-              serverTheme.customColor ||
-              serverTheme.customColors?.primary ||
-              get().customColor;
-            const effectiveTheme = getEffectiveTheme(mode);
-            set({
-              mode, 
-              accentColor,
-              customColor,
-              effectiveTheme,
-              colors: getTheme(effectiveTheme, accentColor, customColor, null),
-            });
-            await get().saveToStorage();
-          }
         }
+      } catch (error) {
+        logger.warn('Failed to fetch theme from server:', error.message);
       }
-    } catch (error) {
-      logger.warn('Failed to fetch theme from server:', error.message);
-    }
+    })();
 
     // Listen to system theme changes
     const subscription = Appearance.addChangeListener(({ colorScheme }) => {

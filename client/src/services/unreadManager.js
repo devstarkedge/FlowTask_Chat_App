@@ -62,6 +62,16 @@ class UnreadManager {
       return;
     }
 
+    // Keep unread tracking only for real user messages, not activity/system/bot cards
+    if (
+      message.contentType === 'activity' ||
+      message.contentType === 'system' ||
+      message.contentType === 'bot' ||
+      Boolean(message.activityMeta)
+    ) {
+      return;
+    }
+
     // Check if user is actively viewing this conversation at the bottom AND has no existing unread boundary.
     // If historical unread messages still exist, do not auto-mark them as read when a new message arrives.
     const hasExistingUnreads = (useChannelStore.getState().unreads?.[channelId] || 0) > 0;

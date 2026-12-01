@@ -20,12 +20,13 @@ vi.mock("react-virtuoso", async () => {
       { data = [], itemContent, initialTopMostItemIndex, scrollerRef },
       ref,
     ) {
+      const containerRef = React.useRef(null);
       React.useImperativeHandle(ref, () => ({
         scrollToIndex: scrollToIndexMock,
       }));
       React.useEffect(() => {
-        if (scrollerRef) {
-          const el = document.createElement("div");
+        if (scrollerRef && containerRef.current) {
+          const el = containerRef.current;
           Object.defineProperty(el, "scrollHeight", { value: 2000, configurable: true });
           Object.defineProperty(el, "clientHeight", { value: 400, configurable: true });
           Object.defineProperty(el, "scrollTop", { value: 0, writable: true, configurable: true });
@@ -36,6 +37,7 @@ vi.mock("react-virtuoso", async () => {
 
       return (
         <div
+          ref={containerRef}
           data-testid="mock-virtuoso"
           data-initial-index={initialTopMostItemIndex ? JSON.stringify(initialTopMostItemIndex) : ""}
         >
@@ -439,5 +441,68 @@ describe("Slack-style Unread Messages Flow", () => {
       behavior: "smooth",
     });
     expect(useChannelStore.getState().unreads["ch-a"]).toBe(15);
+  });
+
+  it("Scenario H: hides pill & marks read when all unreads fit in panel, keeps pill & unreads when divider is above viewport, and ignores cards", async () => {
+    // 1. Cards (activity/system/bot) must NOT increment unread count
+    conversationPresence.setActive("ch-b", "channel");
+    useChannelStore.setState({ activeChannelId: "ch-b", unreads: { "ch-a": 0 } });
+    act(() => {
+      unreadManager.handleMessageReceived({
+        _id: "card-1",
+        channelId: "ch-a",
+        authorId: "user-2",
+        contentType: "activity",
+        activityMeta: { type: "task_created" },
+        content: "Task created",
+      });
+    });
+    expect(useChannelStore.getState().unreads["ch-a"]).toBe(0);
+
+    // 2. When divider is above viewport (outside panel), pill shows and unread state is preserved
+    const msgs = makeMessages(1, 5, "ch-a");
+    useChatStore.setState({
+      messagesByChannel: { "ch-a": msgs },
+      hasMore: { "ch-a": false },
+    });
+    useChannelStore.setState({
+      activeChannelId: "ch-a",
+      unreads: { "ch-a": 2 },
+      lastReadByChannel: { "ch-a": "m3" },
+      hasFetchedUnreads: true,
+    });
+
+    const originalGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    let sepTop = -100;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.getAttribute("data-message-id") === "unread-separator") {
+        return { top: sepTop, bottom: sepTop + 24, height: 24, left: 0, right: 300, width: 300 };
+      }
+      if (this.querySelector && this.querySelector('[data-message-id="unread-separator"]')) {
+        return { top: 0, bottom: 400, height: 400, left: 0, right: 300, width: 300 };
+      }
+      return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 };
+    };
+
+    try {
+      const { unmount } = render(<MessageList messages={msgs} channelId="ch-a" />);
+
+      await waitFor(() => {
+        expect(screen.getByTitle("Jump to first unread message")).toBeTruthy();
+      });
+      expect(markReadApiMock).not.toHaveBeenCalled();
+      unmount();
+
+      // 3. When divider + all unreads fit inside viewport (top=220 inside 0..400), pill hides & marks read
+      sepTop = 220;
+      render(<MessageList messages={msgs} channelId="ch-a" />);
+
+      await waitFor(() => {
+        expect(screen.queryByTitle("Jump to first unread message")).toBeNull();
+        expect(markReadApiMock).toHaveBeenCalledWith("ch-a", "m5");
+      });
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalGetBCR;
+    }
   });
 });

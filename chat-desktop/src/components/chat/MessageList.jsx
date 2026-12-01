@@ -291,6 +291,7 @@ export default function MessageList({
 
     const isOwnMessage = (m) =>
       Boolean(currentUserId && String(m?.authorId?._id || m?.authorId) === String(currentUserId));
+    const isUnreadCandidate = (m) => !isOwnMessage(m) && !isActivityMessage(m);
 
     const lastReadIndex = markerBoundary
       ? huddleMessages.findIndex((m) => String(m._id) === String(markerBoundary))
@@ -307,22 +308,22 @@ export default function MessageList({
       if (markerBoundary) {
         if (lastReadIndex !== -1) {
           for (let idx = lastReadIndex + 1; idx < huddleMessages.length; idx++) {
-            if (!isOwnMessage(huddleMessages[idx])) return idx;
+            if (isUnreadCandidate(huddleMessages[idx])) return idx;
           }
           return -1;
         }
         // Boundary message is not in currently loaded messages; if older history exists,
         // wait until pagination loads it instead of placing a fake divider at index 0.
         if (hasMore) return -1;
-        return huddleMessages.findIndex((m) => !isOwnMessage(m));
+        return huddleMessages.findIndex((m) => isUnreadCandidate(m));
       }
       if (fallbackSplitIndex !== -1) {
-        const othersCount = huddleMessages.filter((m) => !isOwnMessage(m)).length;
+        const othersCount = huddleMessages.filter((m) => isUnreadCandidate(m)).length;
         if (hasMore && othersCount < initialUnreadCount) {
           return -1;
         }
         for (let idx = fallbackSplitIndex; idx < huddleMessages.length; idx++) {
-          if (!isOwnMessage(huddleMessages[idx])) return idx;
+          if (isUnreadCandidate(huddleMessages[idx])) return idx;
         }
         return -1;
       }
@@ -333,7 +334,7 @@ export default function MessageList({
       if (firstUnreadMsgIndex === -1 || initialUnreadCount <= 0) return 0;
       const unreadFromOthers = huddleMessages
         .slice(firstUnreadMsgIndex)
-        .filter((m) => !isOwnMessage(m)).length;
+        .filter((m) => isUnreadCandidate(m)).length;
       if (unreadFromOthers === 0) return 0;
       return Math.max(unreadFromOthers, initialUnreadCount);
     })();
@@ -429,6 +430,105 @@ export default function MessageList({
     [flattenedItems],
   );
 
+  const localScrollerRef = useRef(null);
+  const [scrollerNode, setScrollerNode] = useState(null);
+  const [isUnreadDividerVisible, setIsUnreadDividerVisible] = useState(false);
+  const [hasCheckedDividerVisibility, setHasCheckedDividerVisibility] = useState(false);
+
+  const checkUnreadDividerVisibility = useCallback(() => {
+    const scroller = localScrollerRef.current;
+    if (!scroller || !hasUnreadSeparator || channelUnreadCount <= 0) {
+      setIsUnreadDividerVisible(false);
+      setHasCheckedDividerVisibility(true);
+      return;
+    }
+    const sepEl = scroller.querySelector('[data-message-id="unread-separator"]');
+    if (!sepEl) {
+      setIsUnreadDividerVisible(false);
+      return;
+    }
+    const scrollerRect = scroller.getBoundingClientRect();
+    const sepRect = sepEl.getBoundingClientRect();
+    if (scrollerRect.height <= 0 || sepRect.height <= 0) {
+      setIsUnreadDividerVisible(false);
+      setHasCheckedDividerVisibility(true);
+      return;
+    }
+    const visible = sepRect.top >= scrollerRect.top - 8 && sepRect.bottom <= scrollerRect.bottom + 8;
+    setIsUnreadDividerVisible(visible);
+    setHasCheckedDividerVisibility(true);
+  }, [hasUnreadSeparator, channelUnreadCount]);
+
+  useLayoutEffect(() => {
+    setHasCheckedDividerVisibility(false);
+    const scroller = scrollerNode || localScrollerRef.current;
+    if (!scroller || !hasUnreadSeparator || channelUnreadCount <= 0) {
+      setIsUnreadDividerVisible(false);
+      setHasCheckedDividerVisibility(true);
+      return;
+    }
+
+    let intersectionObserver = null;
+    let observedSepEl = null;
+
+    const attachIntersection = () => {
+      const sepEl = scroller.querySelector('[data-message-id="unread-separator"]');
+      if (sepEl && sepEl !== observedSepEl) {
+        intersectionObserver?.disconnect();
+        observedSepEl = sepEl;
+        if (typeof IntersectionObserver !== "undefined") {
+          intersectionObserver = new IntersectionObserver(
+            (entries) => {
+              const entry = entries[0];
+              if (!entry) return;
+              const scrollerRect = scroller.getBoundingClientRect();
+              const sepRect = entry.boundingClientRect;
+              if (scrollerRect.height > 0 && sepRect.height > 0) {
+                setIsUnreadDividerVisible(
+                  entry.isIntersecting &&
+                  sepRect.top >= scrollerRect.top - 8 &&
+                  sepRect.bottom <= scrollerRect.bottom + 8
+                );
+                setHasCheckedDividerVisibility(true);
+              }
+            },
+            { root: scroller, threshold: 0.01 }
+          );
+          intersectionObserver.observe(sepEl);
+        }
+      } else if (!sepEl && observedSepEl) {
+        intersectionObserver?.disconnect();
+        observedSepEl = null;
+        setIsUnreadDividerVisible(false);
+        setHasCheckedDividerVisibility(true);
+      }
+      checkUnreadDividerVisibility();
+    };
+
+    // Run synchronously before paint if already mounted, and again after Virtuoso's initial frame
+    attachIntersection();
+    const rafId = requestAnimationFrame(() => {
+      attachIntersection();
+      setHasCheckedDividerVisibility(true);
+    });
+    const resizeObserver = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => checkUnreadDividerVisibility())
+      : null;
+    resizeObserver?.observe(scroller);
+
+    const mutationObserver = typeof MutationObserver !== "undefined"
+      ? new MutationObserver(() => attachIntersection())
+      : null;
+    mutationObserver?.observe(scroller, { childList: true, subtree: true });
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      intersectionObserver?.disconnect();
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, [checkUnreadDividerVisibility, flattenedItems, channelId, hasUnreadSeparator, channelUnreadCount, scrollerNode]);
+
   const {
     setScroller,
     showScrollBtn,
@@ -452,6 +552,18 @@ export default function MessageList({
     hasUnreadMessages: !isActivityTimeline && channelUnreadCount > 0,
     onAtBottomChange: handleAtBottomChange,
   });
+
+  const handleScrollerRef = useCallback((element) => {
+    if (localScrollerRef.current && localScrollerRef.current !== element) {
+      localScrollerRef.current.removeEventListener("scroll", checkUnreadDividerVisibility);
+    }
+    localScrollerRef.current = element;
+    setScrollerNode(element || null);
+    if (element) {
+      element.addEventListener("scroll", checkUnreadDividerVisibility, { passive: true });
+    }
+    setScroller(element);
+  }, [setScroller, checkUnreadDividerVisibility]);
 
   const getFirstUnreadMessageId = useCallback((items, unreadIdx) => {
     if (unreadIdx == null || unreadIdx < 0) return null;
@@ -564,10 +676,13 @@ export default function MessageList({
   }, [messages, currentFirstMessageId, currentMessageCount, handleLayoutUpdate]);
 
   // Mark channel as read on initial load/switch ONLY when actually following latest at bottom
+  // OR when ALL unread messages (from divider down to latest) are simultaneously visible in the viewport.
   useEffect(() => {
     if (isActivityTimeline || !channelId || !hasFetchedUnreads) return;
     if (String(activeChannelId) !== String(channelId)) return;
-    if (channelUnreadCount > 0 || hasUnreadSeparator || !isFollowingLatest()) return;
+    if (!isFollowingLatest()) return;
+    const allUnreadsVisibleInViewport = hasUnreadSeparator && hasCheckedDividerVisibility && isUnreadDividerVisible;
+    if ((channelUnreadCount > 0 || hasUnreadSeparator) && !allUnreadsVisibleInViewport) return;
     const latestMsg = messages[messages.length - 1];
     const latestMsgId = latestMsg && !latestMsg.pending ? latestMsg._id : null;
     if (!latestMsgId) return;
@@ -576,7 +691,19 @@ export default function MessageList({
       hasMarkedReadThisVisitRef.current = true;
       markChannelAsRead(channelId, latestMsgId);
     }
-  }, [isActivityTimeline, channelId, activeChannelId, hasFetchedUnreads, channelUnreadCount, hasUnreadSeparator, isFollowingLatest, messages, markChannelAsRead]);
+  }, [
+    isActivityTimeline,
+    channelId,
+    activeChannelId,
+    hasFetchedUnreads,
+    channelUnreadCount,
+    hasUnreadSeparator,
+    hasCheckedDividerVisibility,
+    isUnreadDividerVisible,
+    isFollowingLatest,
+    messages,
+    markChannelAsRead,
+  ]);
 
   const initialTopMostItemIndex = useMemo(() => {
     if (flattenedItems.length === 0) return undefined;
@@ -701,7 +828,7 @@ export default function MessageList({
         <Virtuoso
           key={channelId}
           ref={virtuosoRef}
-          scrollerRef={setScroller}
+          scrollerRef={handleScrollerRef}
           data={flattenedItems}
           computeItemKey={getVirtuosoMessageKey}
           itemSize={measureMessageItem}
@@ -711,6 +838,7 @@ export default function MessageList({
           firstItemIndex={virtuosoFirstItemIndex}
           initialTopMostItemIndex={initialTopMostItemIndex}
           startReached={handleStartReached}
+          rangeChanged={checkUnreadDividerVisibility}
           alignToBottom={true}
           increaseViewportBy={{ top: 300, bottom: 150 }}
           followOutput={followOutput}
@@ -883,7 +1011,9 @@ export default function MessageList({
         )}
 
         {/* ── Slack-style floating unread pill ─────────────────────────── */}
-        {!isActivityTimeline && channelUnreadCount > 0 && (
+        {!isActivityTimeline &&
+          channelUnreadCount > 0 &&
+          (!hasUnreadSeparator || (hasCheckedDividerVisibility && !isUnreadDividerVisible)) && (
           <div
             style={{
               position: "absolute",

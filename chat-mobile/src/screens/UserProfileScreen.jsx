@@ -28,6 +28,7 @@ import { getAvatarColor } from '../components/Avatar';
 import { rnShadowToBoxShadow } from "../utils/styleUtils";
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
 import { isCustomStatusValid } from '../utils/statusUtils';
+import { ensureCapturePermission } from '../utils/capturePermissions';
 
 import { usersAPI } from '../services/api';
 import { refreshProfileCaches } from '../services/userProfileEvents';
@@ -52,7 +53,10 @@ const UserProfileScreen = ({ route, navigation }) => {
   const rawTargetId = user?._id || user?.id;
   const targetId = typeof rawTargetId === 'object' ? rawTargetId?._id || rawTargetId?.id : rawTargetId;
   const targetIdStr = targetId?.toString ? targetId.toString() : targetId;
-  const isCurrentUser = targetIdStr === currentUser?._id;
+  const rawCurrentId = currentUser?._id || currentUser?.id;
+  const currentId = typeof rawCurrentId === 'object' ? rawCurrentId?._id || rawCurrentId?.id : rawCurrentId;
+  const currentUserIdStr = currentId?.toString ? currentId.toString() : currentId;
+  const isCurrentUser = Boolean(targetIdStr && currentUserIdStr && targetIdStr === currentUserIdStr);
   const liveOnlineStatus = useWorkspaceStore(s => s.presenceMap?.[targetIdStr]);
   
   const [fetchedUser, setFetchedUser] = useState(null);
@@ -125,23 +129,16 @@ const UserProfileScreen = ({ route, navigation }) => {
     );
   }
 
-  const handlePickAvatar = async () => {
-    if (!isCurrentUser || isUpdatingAvatar) return;
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.85,
-      });
-      const asset = result.assets?.[0];
-      if (result.canceled || !asset?.uri) return;
-      if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
-        Toast.show({ type: 'error', text1: 'Image size must be less than 5MB' });
-        return;
-      }
+  const uploadAvatarResult = async (result) => {
+    const asset = result?.assets?.[0];
+    if (result?.canceled || !asset?.uri) return;
+    if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
+      Toast.show({ type: 'error', text1: 'Image size must be less than 5MB' });
+      return;
+    }
 
-      setIsUpdatingAvatar(true);
+    setIsUpdatingAvatar(true);
+    try {
       const filename = asset.fileName || asset.uri.split('/').pop() || 'avatar.jpg';
       const res = await usersAPI.uploadAvatar({
         uri: asset.uri,
@@ -152,7 +149,7 @@ const UserProfileScreen = ({ route, navigation }) => {
       const newAvatar = updatedUser?.avatar || res.data?.avatar || null;
       if (newAvatar) {
         useAuthStore.getState().updateUser({ avatar: newAvatar, profilePicture: newAvatar });
-        refreshProfileCaches(currentUser._id, { avatar: newAvatar });
+        refreshProfileCaches(currentUserIdStr, { avatar: newAvatar });
       }
       Toast.show({ type: 'success', text1: 'Profile photo updated' });
     } catch (err) {
@@ -165,13 +162,56 @@ const UserProfileScreen = ({ route, navigation }) => {
     }
   };
 
+  const handleCaptureAvatar = async () => {
+    if (!isCurrentUser || isUpdatingAvatar) return;
+    try {
+      const granted = await ensureCapturePermission(
+        ImagePicker.getCameraPermissionsAsync,
+        ImagePicker.requestCameraPermissionsAsync,
+        'Camera'
+      );
+      if (!granted) return;
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      await uploadAvatarResult(result);
+    } catch (err) {
+      Toast.show({
+        type: 'error',
+        text1: err?.response?.data?.error || err?.message || 'Failed to capture profile photo',
+      });
+    }
+  };
+
+  const handlePickAvatar = async () => {
+    if (!isCurrentUser || isUpdatingAvatar) return;
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      await uploadAvatarResult(result);
+    } catch (err) {
+      Toast.show({
+        type: 'error',
+        text1: err?.response?.data?.error || err?.message || 'Failed to update profile photo',
+      });
+    }
+  };
+
   const handleRemoveAvatar = async () => {
     if (!isCurrentUser || isUpdatingAvatar) return;
     setIsUpdatingAvatar(true);
     try {
       await usersAPI.removeAvatar();
       useAuthStore.getState().updateUser({ avatar: null, profilePicture: null });
-      refreshProfileCaches(currentUser._id, { avatar: null });
+      refreshProfileCaches(currentUserIdStr, { avatar: null });
       Toast.show({ type: 'success', text1: 'Profile photo removed' });
     } catch (err) {
       Toast.show({
@@ -312,11 +352,11 @@ const UserProfileScreen = ({ route, navigation }) => {
             {isCurrentUser && (
               <TouchableOpacity
                 style={[styles.cameraBadgeBtn, { backgroundColor: colors.primary, borderColor: colors.background }]}
-                onPress={handlePickAvatar}
+                onPress={handleCaptureAvatar}
                 disabled={isUpdatingAvatar}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel="Change profile photo"
+                accessibilityLabel="Take profile photo"
               >
                 {isUpdatingAvatar ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
@@ -389,16 +429,18 @@ const UserProfileScreen = ({ route, navigation }) => {
         </View>
 
         {/* Action Buttons */}
-        <View style={styles.actionButtons}>
-          <TouchableOpacity style={[styles.actionButton, { backgroundColor: colors.backgroundSecondary }]} onPress={handleMessage} activeOpacity={0.7}>
-            {loadingDM ? <ActivityIndicator size="small" color={colors.textPrimary} /> : <MessageSquare size={20} color={colors.textPrimary} />}
-            <Text style={[styles.actionButtonText, { color: colors.textPrimary }]}>Message</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.actionButton, { backgroundColor: colors.backgroundSecondary }]} onPress={handleHuddle} activeOpacity={0.7}>
-            <Headphones size={20} color={colors.textPrimary} />
-            <Text style={[styles.actionButtonText, { color: colors.textPrimary }]}>Huddle</Text>
-          </TouchableOpacity>
-        </View>
+        {!isCurrentUser && (
+          <View style={styles.actionButtons}>
+            <TouchableOpacity style={[styles.actionButton, { backgroundColor: colors.backgroundSecondary }]} onPress={handleMessage} activeOpacity={0.7}>
+              {loadingDM ? <ActivityIndicator size="small" color={colors.textPrimary} /> : <MessageSquare size={20} color={colors.textPrimary} />}
+              <Text style={[styles.actionButtonText, { color: colors.textPrimary }]}>Message</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.actionButton, { backgroundColor: colors.backgroundSecondary }]} onPress={handleHuddle} activeOpacity={0.7}>
+              <Headphones size={20} color={colors.textPrimary} />
+              <Text style={[styles.actionButtonText, { color: colors.textPrimary }]}>Huddle</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
 

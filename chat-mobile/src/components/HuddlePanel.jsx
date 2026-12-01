@@ -13,7 +13,7 @@ import { useHuddleUiStore } from '../stores/huddleUiStore';
 import ENV from '../config/environment';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
 
-export default function HuddlePanel({ channelId }) {
+export default function HuddlePanel({ channelId, variant = 'banner' }) {
   const colors = useThemeStore((s) => s.colors);
   const user = useAuthStore((s) => s.user);
   const state = useHuddleStore((s) => s.byChannel[channelId]);
@@ -30,6 +30,18 @@ export default function HuddlePanel({ channelId }) {
 
   const joined = session?.channelId === channelId;
   const isHuddleActive = Boolean(state?.huddle);
+  const canOpen = !busy && status === 'connected';
+  const participantsText = isHuddleActive
+    ? huddlePeople(state.participants, session?.id).map((p) => p.name).join(', ') ||
+      'Waiting for participants'
+    : '';
+  const showEndHuddle = joined && String(state?.huddle?.startedBy) === String(user?._id);
+  const showLeaveOther = Boolean(session && !joined);
+
+  const handleOpenPanel = () => {
+    if (!canOpen) return;
+    useHuddleUiStore.getState().openPanel({ channelId, label: 'Huddle' });
+  };
 
   const handleCopyLink = async () => {
     try {
@@ -41,6 +53,98 @@ export default function HuddlePanel({ channelId }) {
       Toast.show({ type: 'error', text1: 'Could not copy link' });
     }
   };
+
+  if (variant === 'details') {
+    return (
+      <View
+        testID="channel-details-huddles"
+        style={[styles.detailsContainer, { borderBottomColor: colors.border }]}
+      >
+        <TouchableOpacity
+          style={styles.detailsRow}
+          onPress={handleOpenPanel}
+          disabled={!canOpen}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={isHuddleActive ? 'Huddle active' : 'Huddles'}
+        >
+          <Headphones size={20} color={isHuddleActive ? '#00856b' : colors.textSecondary} />
+          <View style={styles.detailsLabelWrap}>
+            <View style={styles.titleRow}>
+              <Text
+                style={[
+                  styles.detailsLabel,
+                  { color: isHuddleActive ? '#00856b' : colors.textPrimary },
+                ]}
+              >
+                {isHuddleActive ? 'Huddle active' : 'Huddles'}
+              </Text>
+              {isHuddleActive && <View style={styles.liveDot} />}
+            </View>
+            {isHuddleActive && (
+              <Text
+                style={[styles.detailsSubtext, { color: colors.textSecondary }]}
+                numberOfLines={1}
+              >
+                {participantsText}
+              </Text>
+            )}
+          </View>
+
+          <View style={styles.actionsRow}>
+            <TouchableOpacity
+              onPress={handleCopyLink}
+              style={[styles.detailsCopyBtn, { borderColor: colors.border }]}
+              accessibilityRole="button"
+              accessibilityLabel="Copy Huddle link"
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            >
+              <Copy size={14} color={colors.textSecondary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              disabled={!canOpen}
+              onPress={handleOpenPanel}
+              style={[
+                styles.detailsActionBtn,
+                {
+                  backgroundColor: isHuddleActive || joined ? '#00856b' : colors.primary,
+                  opacity: canOpen ? 1 : 0.55,
+                },
+              ]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.detailsActionBtnText}>
+                {busy ? 'Working…' : joined ? 'Open' : isHuddleActive ? 'Join' : 'Start'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+
+        {(showEndHuddle || showLeaveOther || !!error) && (
+          <View style={styles.detailsFooter}>
+            {showEndHuddle && (
+              <TouchableOpacity disabled={busy} onPress={() => act('end', channelId)}>
+                <Text style={styles.detailsEndText}>End huddle</Text>
+              </TouchableOpacity>
+            )}
+            {showLeaveOther && (
+              <TouchableOpacity onPress={() => act('leave', session.channelId)}>
+                <Text style={[styles.detailsLeaveText, { color: colors.primary }]}>
+                  Leave other huddle
+                </Text>
+              </TouchableOpacity>
+            )}
+            {!!error && (
+              <Text accessibilityRole="alert" style={styles.detailsEndText}>
+                {error}
+              </Text>
+            )}
+          </View>
+        )}
+      </View>
+    );
+  }
 
   return (
     <View
@@ -190,5 +294,63 @@ const styles = StyleSheet.create({
   participantsText: {
     fontSize: moderateScale(12),
     marginTop: verticalScale(3),
+  },
+  detailsContainer: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  detailsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: scale(16),
+    paddingVertical: verticalScale(15),
+    gap: 12,
+  },
+  detailsLabelWrap: {
+    flex: 1,
+  },
+  detailsLabel: {
+    fontSize: moderateScale(15),
+    fontWeight: '500',
+  },
+  detailsSubtext: {
+    fontSize: moderateScale(12.5),
+    marginTop: verticalScale(2),
+  },
+  detailsCopyBtn: {
+    width: scale(32),
+    height: scale(32),
+    borderRadius: scale(16),
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailsActionBtn: {
+    paddingVertical: verticalScale(6),
+    paddingHorizontal: scale(14),
+    borderRadius: moderateScale(16),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailsActionBtnText: {
+    color: '#ffffff',
+    fontSize: moderateScale(13),
+    fontWeight: '600',
+  },
+  detailsFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: scale(16),
+    paddingLeft: scale(48),
+    paddingRight: scale(16),
+    paddingBottom: verticalScale(12),
+  },
+  detailsEndText: {
+    color: '#E53E3E',
+    fontSize: moderateScale(13),
+    fontWeight: '600',
+  },
+  detailsLeaveText: {
+    fontSize: moderateScale(13),
+    fontWeight: '600',
   },
 });

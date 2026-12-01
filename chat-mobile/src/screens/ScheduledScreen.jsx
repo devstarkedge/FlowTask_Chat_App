@@ -76,9 +76,11 @@ const ScheduledItem = React.memo(({ item, onPress, colors }) => {
   );
 });
 
+const EMPTY_ARRAY = [];
+
 const ScheduledScreen = ({ navigation }) => {
   const { colors } = useThemeStore();
-  const scheduledMessages = useScheduledStore(state => state.scheduledMessages ?? []);
+  const scheduledMessages = useScheduledStore(state => state.scheduledMessages) ?? EMPTY_ARRAY;
   const isLoading = useScheduledStore(state => state.isLoading);
   const fetchScheduledMessages = useScheduledStore(state => state.fetchScheduledMessages);
   const [refreshing, setRefreshing] = useState(false);

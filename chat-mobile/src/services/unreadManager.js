@@ -7,6 +7,7 @@ import { getSocket } from './socket';
 import logger from '../utils/logger';
 import { queryClient } from '../queries/queryClient';
 import { queryKeys } from '../queries/queryKeys';
+import { messageTimeline } from '../utils/projectActivity';
 
 /**
  * UnreadManager — mobile parity with web unreadManager.
@@ -38,6 +39,15 @@ class UnreadManager {
       const activeWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId;
       const channels = queryClient.getQueryData(queryKeys.channels(activeWorkspaceId)) || [];
       const channel = channels.find((c) => String(c._id) === cid);
+      const isProjectActivity =
+        messageTimeline(channel, message, message.workspaceId || activeWorkspaceId) === 'activity';
+
+      // FlowTask project activities are marked read by ChatScreen only while the
+      // Activity tab is visible, so viewing Messages does not clear them.
+      if (isProjectActivity) {
+        return;
+      }
+
       if (channel?.type === 'dm') {
         try {
           const socket = getSocket();

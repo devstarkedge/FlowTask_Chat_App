@@ -49,6 +49,7 @@ const ChatMessageItem = memo(({
   navigation,
   renderDateSeparator,
   onReplyPreviewPress,
+  replyParent,
 }) => {
   const isMe = item.authorId?._id === user?._id || item.authorId === user?._id;
   const isSystem = item.contentType === "system" && !item.activityMeta;
@@ -175,18 +176,43 @@ const ChatMessageItem = memo(({
   // Legacy accidentally persisted transport markers are not user messages.
   if (!attachments.length && hasFileMarkers(item.content) && !visibleText.trim() && !visibleHtml.replace(/<[^>]*>/g, '').trim()) return null;
 
-  if (attachments.length > 0) {
-    logger.info(`[ChatMessageItem] Message ${item._id} (${item.contentType}) has ${attachments.length} attachment(s)`);
-  }
-
   const contentColor = isMe ? colors.messageTextSent : colors.messageTextReceived;
 
-  const replySenderOverride = (() => {
-    if (!hasValidReplyTo(item.replyTo, item.parentMessageId)) return null;
-    const existing = (item.replyTo.senderName || "").trim();
+  const showReplyQuote = hasValidReplyTo(item.replyTo, item.parentMessageId);
+  const resolvedReplyTo = React.useMemo(() => {
+    if (!showReplyQuote) return null;
+    const parentId = item.replyTo?.messageId || item.parentMessageId;
+    const resolvedName = resolveReplyToSenderName(item.replyTo, replyParent, channelMembers);
+    const resolvedContent = resolveReplyToContent(item.replyTo, replyParent);
+    const resolvedAttachment = resolveReplyToAttachment(item.replyTo, replyParent);
+    return {
+      ...(item.replyTo || {}),
+      messageId: parentId,
+      authorId:
+        item.replyTo?.authorId ||
+        replyParent?.authorId?._id ||
+        replyParent?.authorId ||
+        null,
+      senderName: resolvedName,
+      content: resolvedContent,
+      ...(resolvedAttachment ? { attachment: resolvedAttachment } : {}),
+    };
+  }, [showReplyQuote, item.replyTo, item.parentMessageId, replyParent, channelMembers]);
+
+  const replySenderOverride = React.useMemo(() => {
+    if (!resolvedReplyTo) return null;
+    const existing = (resolvedReplyTo.senderName || "").trim();
     if (existing && !isGenericName(existing)) return existing;
-    return resolveReplyToSenderName(item.replyTo, null, channelMembers || []);
-  })();
+    return resolveReplyToSenderName(resolvedReplyTo, replyParent, channelMembers || []);
+  }, [resolvedReplyTo, replyParent, channelMembers]);
+
+  const richTextColors = React.useMemo(() => ({
+    ...colors,
+    textPrimary: contentColor,
+    codeBackground: isMe ? colors.surfaceOverlayLight : colors.codeBackground,
+    codeBlockBackground: isMe ? colors.shadowMd : colors.codeBlockBackground,
+    codeBlockText: isMe ? colors.textOnPrimary : colors.codeBlockText,
+  }), [colors, contentColor, isMe]);
 
   const canvasData = React.useMemo(() => extractCanvasInfo(item), [item]);
   const huddleLinks = React.useMemo(() => extractHuddleLinks(item, channelId), [item, channelId]);
@@ -203,7 +229,6 @@ const ChatMessageItem = memo(({
     !isOnlyCardLink &&
     (!!resolvedText.trim() || !!visibleHtml.replace(/<[^>]*>/g, '').trim());
 
-  const showReplyQuote = hasValidReplyTo(item.replyTo, item.parentMessageId);
   const separateAttachmentCards = !isDeleted && attachments.length > 1
     && !['audio', 'gif'].includes(item.contentType) && item.type !== 'audio';
   const hasBody = !!visibleText.trim() || !!visibleHtml.replace(/<[^>]*>/g, '').trim()
@@ -315,7 +340,7 @@ const ChatMessageItem = memo(({
             <RNView style={separateAttachmentCards && hasBody ? bubblePresentation : null}>
             {showReplyQuote ? (
               <ReplyQuotePreview
-                replyTo={item.replyTo}
+                replyTo={resolvedReplyTo}
                 colors={colors}
                 isMe={isMe}
                 variant="bubble"
@@ -324,7 +349,7 @@ const ChatMessageItem = memo(({
                   onReplyPreviewPress
                     ? () =>
                         onReplyPreviewPress(
-                          item.replyTo?.messageId || item.parentMessageId
+                          resolvedReplyTo?.messageId || item.parentMessageId
                         )
                     : undefined
                 }
@@ -367,13 +392,7 @@ const ChatMessageItem = memo(({
                       const userObj = (channelMembers || []).find((m) => m._id === userId) || { _id: userId };
                       navigation.navigate("UserProfile", { user: userObj, channelId, messageId: item._id });
                     }}
-                    colors={{
-                      ...colors,
-                      textPrimary: contentColor,
-                      codeBackground: isMe ? colors.surfaceOverlayLight : colors.codeBackground,
-                      codeBlockBackground: isMe ? colors.shadowMd : colors.codeBlockBackground,
-                      codeBlockText: isMe ? colors.textOnPrimary : colors.codeBlockText,
-                    }}
+                    colors={richTextColors}
                     baseStyle={{ color: contentColor, fontSize: moderateScale(15), lineHeight: 22 }}
                   />
                 )}
@@ -412,13 +431,7 @@ const ChatMessageItem = memo(({
                       const userObj = (channelMembers || []).find((m) => m._id === userId) || { _id: userId };
                       navigation.navigate("UserProfile", { user: userObj, channelId, messageId: item._id });
                     }}
-                    colors={{
-                      ...colors,
-                      textPrimary: contentColor,
-                      codeBackground: isMe ? colors.surfaceOverlayLight : colors.codeBackground,
-                      codeBlockBackground: isMe ? colors.shadowMd : colors.codeBlockBackground,
-                      codeBlockText: isMe ? colors.textOnPrimary : colors.codeBlockText,
-                    }}
+                    colors={richTextColors}
                     baseStyle={{ color: contentColor, fontSize: moderateScale(15), lineHeight: 22 }}
                   />
                 )}
@@ -575,6 +588,10 @@ const ChatMessageItem = memo(({
     prevProps.item?.isDeleted === nextProps.item?.isDeleted &&
     prevProps.prevItem === nextProps.prevItem &&
     prevProps.nextItem === nextProps.nextItem &&
+    prevProps.replyParent === nextProps.replyParent &&
+    prevProps.channelMembers === nextProps.channelMembers &&
+    prevProps.maxBubbleWidth === nextProps.maxBubbleWidth &&
+    prevProps.user?._id === nextProps.user?._id &&
     prevIsReplyTarget === nextIsReplyTarget &&
     prevIsSearchHighlight === nextIsSearchHighlight &&
     prevProps.searchQuery === nextProps.searchQuery &&

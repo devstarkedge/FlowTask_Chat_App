@@ -1,8 +1,8 @@
 import storage from './storage';
 
-const ROOT_ROUTES = new Set(['Main', 'Chat', 'ChannelDetails', 'Threads', 'ThreadDetail', 'Later', 'Drafts', 'Scheduled', 'Notifications', 'Preferences', 'ColorMode', 'NotificationsPreferences', 'EmojiSkinTone', 'SwipeActions', 'Huddles', 'Language', 'Time', 'AccentColor', 'Profile', 'EditContact', 'EditProfile', 'UserProfile', 'Files', 'Search', 'ChannelSearch', 'PinnedMessages', 'People', 'NewMessage', 'CanvasList', 'CanvasEditor', 'StarredMessages', 'WorkspaceSettings', 'ExternalConnections']);
+const ROOT_ROUTES = new Set(['Main', 'Chat', 'ChannelDetails', 'ChannelActivity', 'Threads', 'ThreadDetail', 'Later', 'Drafts', 'Scheduled', 'Notifications', 'Preferences', 'ColorMode', 'NotificationsPreferences', 'EmojiSkinTone', 'SwipeActions', 'Huddles', 'Language', 'Time', 'AccentColor', 'Profile', 'EditContact', 'EditProfile', 'UserProfile', 'Files', 'Search', 'ChannelSearch', 'PinnedMessages', 'People', 'NewMessage', 'CanvasList', 'CanvasEditor', 'StarredMessages', 'WorkspaceSettings', 'ExternalConnections']);
 const TABS = new Set(['HomeTab', 'DMsTab', 'ActivityTab', 'MoreTab', 'SearchTab']);
-const PARAMS = new Set(['channelId', 'channelName', 'initialTab', 'canvasId', 'messageId', 'rootMessageId', 'highlightedMessageId', 'workspaceId', 'threadId']);
+const PARAMS = new Set(['channelId', 'channelName', 'initialTab', 'activityOnly', 'canvasId', 'messageId', 'rootMessageId', 'highlightedMessageId', 'workspaceId', 'threadId']);
 const scopedKey = (userId, workspaceId) => `navigation:v1:${encodeURIComponent(userId)}:${encodeURIComponent(workspaceId)}`;
 let writes = Promise.resolve();
 
@@ -25,7 +25,7 @@ export function sanitizeNavigationState(state, tabs = false, depth = 0) {
       params.user = Object.fromEntries(['_id', 'id', 'name', 'avatar'].flatMap(name =>
         typeof route.params.user[name] === 'string' ? [[name, route.params.user[name]]] : []));
     }
-    if (['Chat', 'ChannelDetails', 'Files', 'ChannelSearch', 'PinnedMessages'].includes(route.name) && !params.channelId) return [];
+    if (['Chat', 'ChannelDetails', 'ChannelActivity', 'Files', 'ChannelSearch', 'PinnedMessages'].includes(route.name) && !params.channelId) return [];
     if (route.name === 'ThreadDetail' && (!params.channelId || !params.rootMessageId)) return [];
     if (route.name === 'CanvasEditor' && !params.canvasId) return [];
     const nested = route.name === 'Main' ? sanitizeNavigationState(route.state, true, depth + 1) : undefined;

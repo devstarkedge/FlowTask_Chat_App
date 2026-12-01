@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   View,
   Text,
@@ -15,14 +15,21 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useThemeStore } from '../stores/themeStore';
-import { Hash, Users, Pin, Bell, LogOut, FolderOpen, FileText, UserPlus, X, Search, Plus, Lock, Edit2, Star, FolderInput, Settings, Trash2, Info, Crown } from "lucide-react-native";
+import { useWorkspaceStore } from '../stores/workspaceStore';
+import { useChatStore as useReceiptsStore } from '../chat/store';
+import { useMessages } from '../hooks/queries/useMessages';
+import { messagesFromPages } from '../utils/messageTimeline';
+import { getHuddleTimeline } from '../features/huddle/utils/huddleTimeline';
+import { supportsProjectActivity, messageTimeline, hasReadReceipt } from '../utils/projectActivity';
+import HuddlePanel from '../components/HuddlePanel';
+import { Hash, Users, Pin, Bell, LogOut, FolderOpen, FileText, UserPlus, X, Search, Plus, Lock, Edit2, Star, FolderInput, Settings, Trash2, Info, Crown, Activity } from "lucide-react-native";
 import EditChannelModal from '../components/EditChannelModal';
 import { AppAvatar, HeaderBackButton } from '../components/common';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
 import { useChannelDetails } from '../hooks/useChannelDetails';
 
-const DetailItem = ({ icon: Icon, label, onPress, colors, danger = false, children }) => (
-  <TouchableOpacity style={[styles.detailItem, { borderBottomColor: colors.border }]} onPress={onPress}>
+const DetailItem = ({ icon: Icon, label, onPress, colors, danger = false, testID, children }) => (
+  <TouchableOpacity testID={testID} style={[styles.detailItem, { borderBottomColor: colors.border }]} onPress={onPress}>
     <Icon size={20} color={danger ? '#E53E3E' : colors.textSecondary} />
     <View style={styles.detailLabelContainer}>
       <Text style={[styles.detailLabel, { color: danger ? '#E53E3E' : colors.textPrimary }]}>{label}</Text>
@@ -34,6 +41,9 @@ const DetailItem = ({ icon: Icon, label, onPress, colors, danger = false, childr
 const ChannelDetailsScreen = ({ route, navigation }) => {
   const { channelId, channelName, memberCount: initialMemberCount = 0 } = route.params || {};
   const { colors } = useThemeStore();
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const readReceipts = useReceiptsStore((s) => s.readReceipts);
+  const { data: messagesData } = useMessages(channelId);
 
   const {
     currentUser,
@@ -77,6 +87,21 @@ const ChannelDetailsScreen = ({ route, navigation }) => {
     handleToggleStar,
     handleLeaveChannel
   } = useChannelDetails(channelId, channelName, navigation);
+
+  const showProjectActivity = useMemo(
+    () => supportsProjectActivity(channel, activeWorkspaceId),
+    [channel, activeWorkspaceId]
+  );
+
+  const unreadActivityCount = useMemo(() => {
+    if (!showProjectActivity || !currentUser?._id) return 0;
+    const messages = getHuddleTimeline(messagesFromPages(messagesData?.pages)).messages;
+    return messages.reduce((count, msg) => {
+      if (msg?.threadId) return count;
+      if (messageTimeline(channel, msg, activeWorkspaceId) !== 'activity') return count;
+      return count + (hasReadReceipt(msg, readReceipts, currentUser._id) ? 0 : 1);
+    }, 0);
+  }, [showProjectActivity, currentUser?._id, messagesData?.pages, channel, activeWorkspaceId, readReceipts]);
 
   if (isOneToOneDM) {
     const otherUser = members.find(m => m._id !== currentUser?._id);
@@ -305,6 +330,29 @@ const ChannelDetailsScreen = ({ route, navigation }) => {
             </View>
           )}
 
+          <HuddlePanel channelId={channelId} variant="details" />
+
+          {showProjectActivity && (
+            <DetailItem
+              icon={Activity}
+              label="Activity"
+              colors={colors}
+              testID="channel-details-activity"
+              onPress={() => navigation.navigate('ChannelActivity', { channelId, channelName: channel?.name || channelName })}
+            >
+              {unreadActivityCount > 0 && (
+                <View
+                  testID="channel-details-activity-badge"
+                  style={[styles.activityBadge, { backgroundColor: colors.primary }]}
+                >
+                  <Text style={[styles.activityBadgeText, { color: colors.textOnPrimary || '#FFFFFF' }]}>
+                    {unreadActivityCount > 99 ? '99+' : unreadActivityCount}
+                  </Text>
+                </View>
+              )}
+            </DetailItem>
+          )}
+
           <DetailItem icon={FolderOpen} label="Files" colors={colors} onPress={() => navigation.navigate('Files', { channelId, channelName })} />
           <DetailItem icon={FileText} label="Canvas" colors={colors} onPress={() => navigation.navigate('CanvasList', { channelId, channelName })} />
           <DetailItem icon={Pin} label="Pinned Messages" colors={colors} onPress={() => navigation.navigate('PinnedMessages', { channelId, channelName })} />
@@ -435,6 +483,18 @@ const styles = StyleSheet.create({
   detailItem: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: scale(16), paddingVertical: verticalScale(15), borderBottomWidth: StyleSheet.hairlineWidth, gap: 12 },
   detailLabelContainer: { flex: 1 },
   detailLabel: { fontSize: moderateScale(15), fontWeight: '500' },
+  activityBadge: {
+    minWidth: scale(20),
+    height: scale(20),
+    borderRadius: scale(10),
+    paddingHorizontal: scale(6),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activityBadgeText: {
+    fontSize: moderateScale(11),
+    fontWeight: '700',
+  },
   membersContainer: { paddingHorizontal: scale(16), paddingVertical: verticalScale(8) },
   memberRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: verticalScale(8), gap: 10 },
   hostSummaryRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: verticalScale(8), marginBottom: verticalScale(4), borderBottomWidth: StyleSheet.hairlineWidth },

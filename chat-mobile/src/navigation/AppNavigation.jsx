@@ -29,6 +29,7 @@ import YouScreen from "../screens/YouScreen";
 import UserProfileScreen from "../screens/UserProfileScreen";
 import ChatScreen from "../screens/Chat/ChatScreen";
 import ChannelDetailsScreen from "../screens/ChannelDetailsScreen";
+import ChannelActivityScreen from "../screens/ChannelActivityScreen";
 import CreateWorkspaceScreen from "../screens/Add-Workspace/CreateWorkspaceScreen";
 import ThreadsScreen from "../screens/ThreadsScreen";
 import ThreadDetailScreen from "../screens/ThreadDetailScreen";
@@ -298,6 +299,11 @@ export default function AppNavigation() {
           <Stack.Screen
             name="ChannelDetails"
             component={ChannelDetailsScreen}
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="ChannelActivity"
+            component={ChannelActivityScreen}
             options={{ headerShown: false }}
           />
           <Stack.Screen

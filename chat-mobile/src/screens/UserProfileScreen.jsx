@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   View, 
   Text, 
@@ -24,6 +24,7 @@ import { formatMessageTime } from '../utils/dateUtils';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
 import { AppAvatar, HeaderBackButton } from '../components/common';
+import AvatarPreviewModal from '../components/AvatarPreviewModal';
 import { getAvatarColor } from '../components/Avatar';
 import { rnShadowToBoxShadow } from "../utils/styleUtils";
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
@@ -102,6 +103,9 @@ const UserProfileScreen = ({ route, navigation }) => {
 
   const [loadingDM, setLoadingDM] = useState(false);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const [isChoosingAvatar, setIsChoosingAvatar] = useState(false);
+  const [pendingAvatarAsset, setPendingAvatarAsset] = useState(null);
+  const isUploadingAvatarRef = useRef(false);
   const [localTime, setLocalTime] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
 
@@ -129,14 +133,19 @@ const UserProfileScreen = ({ route, navigation }) => {
     );
   }
 
-  const uploadAvatarResult = async (result) => {
+  const extractValidAvatarAsset = (result) => {
     const asset = result?.assets?.[0];
-    if (result?.canceled || !asset?.uri) return;
+    if (result?.canceled || !asset?.uri) return null;
     if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
       Toast.show({ type: 'error', text1: 'Image size must be less than 5MB' });
-      return;
+      return null;
     }
+    return asset;
+  };
 
+  const uploadAvatarAsset = async (asset) => {
+    if (!asset?.uri || isUploadingAvatarRef.current) return false;
+    isUploadingAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     try {
       const filename = asset.fileName || asset.uri.split('/').pop() || 'avatar.jpg';
@@ -152,18 +161,21 @@ const UserProfileScreen = ({ route, navigation }) => {
         refreshProfileCaches(currentUserIdStr, { avatar: newAvatar });
       }
       Toast.show({ type: 'success', text1: 'Profile photo updated' });
+      return true;
     } catch (err) {
       Toast.show({
         type: 'error',
         text1: err?.response?.data?.error || err?.message || 'Failed to update profile photo',
       });
+      return false;
     } finally {
+      isUploadingAvatarRef.current = false;
       setIsUpdatingAvatar(false);
     }
   };
 
   const handleCaptureAvatar = async () => {
-    if (!isCurrentUser || isUpdatingAvatar) return;
+    if (!isCurrentUser || isUpdatingAvatar || isChoosingAvatar) return;
     try {
       const granted = await ensureCapturePermission(
         ImagePicker.getCameraPermissionsAsync,
@@ -174,11 +186,13 @@ const UserProfileScreen = ({ route, navigation }) => {
 
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
+        allowsEditing: false,
         quality: 0.85,
       });
-      await uploadAvatarResult(result);
+      const asset = extractValidAvatarAsset(result);
+      if (asset) {
+        setPendingAvatarAsset(asset);
+      }
     } catch (err) {
       Toast.show({
         type: 'error',
@@ -188,20 +202,53 @@ const UserProfileScreen = ({ route, navigation }) => {
   };
 
   const handlePickAvatar = async () => {
-    if (!isCurrentUser || isUpdatingAvatar) return;
+    if (!isCurrentUser || isUpdatingAvatar || isChoosingAvatar) return;
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
+        allowsEditing: false,
         quality: 0.85,
       });
-      await uploadAvatarResult(result);
+      const asset = extractValidAvatarAsset(result);
+      if (asset) {
+        setPendingAvatarAsset(asset);
+      }
     } catch (err) {
       Toast.show({
         type: 'error',
         text1: err?.response?.data?.error || err?.message || 'Failed to update profile photo',
       });
+    }
+  };
+
+  const handleChooseAnotherAvatar = async () => {
+    if (!isCurrentUser || isUpdatingAvatar || isChoosingAvatar) return;
+    setIsChoosingAvatar(true);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 0.85,
+      });
+      const asset = extractValidAvatarAsset(result);
+      if (asset) {
+        setPendingAvatarAsset(asset);
+      }
+    } catch (err) {
+      Toast.show({
+        type: 'error',
+        text1: err?.response?.data?.error || err?.message || 'Failed to select profile photo',
+      });
+    } finally {
+      setIsChoosingAvatar(false);
+    }
+  };
+
+  const handleSavePendingAvatar = async () => {
+    if (!pendingAvatarAsset || isUpdatingAvatar || isChoosingAvatar) return;
+    const uploaded = await uploadAvatarAsset(pendingAvatarAsset);
+    if (uploaded) {
+      setPendingAvatarAsset(null);
     }
   };
 
@@ -473,6 +520,20 @@ const UserProfileScreen = ({ route, navigation }) => {
 
         <View style={{ height: verticalScale(40) }} />
       </ScrollView>
+
+      <AvatarPreviewModal
+        visible={Boolean(pendingAvatarAsset)}
+        asset={pendingAvatarAsset}
+        isSaving={isUpdatingAvatar}
+        isChoosing={isChoosingAvatar}
+        onSave={handleSavePendingAvatar}
+        onChooseImage={handleChooseAnotherAvatar}
+        onCancel={() => {
+          if (!isUpdatingAvatar && !isChoosingAvatar) {
+            setPendingAvatarAsset(null);
+          }
+        }}
+      />
     </SafeAreaView>
   );
 };

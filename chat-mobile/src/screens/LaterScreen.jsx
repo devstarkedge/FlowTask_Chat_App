@@ -148,9 +148,11 @@ const LaterItem = React.memo(({ item, onPress, onLongPress, onBottomSheet, filte
   );
 });
 
+const EMPTY_ARRAY = [];
+
 const LaterScreen = ({ navigation }) => {
   const { colors } = useThemeStore();
-  const savedMessages = useLaterStore(state => state.savedMessages ?? []);
+  const savedMessages = useLaterStore(state => state.savedMessages) ?? EMPTY_ARRAY;
   const isLoading = useLaterStore(state => state.isLoading);
   const fetchSavedMessages = useLaterStore(state => state.fetchSavedMessages);
   const updateStatus = useLaterStore(state => state.updateStatus);

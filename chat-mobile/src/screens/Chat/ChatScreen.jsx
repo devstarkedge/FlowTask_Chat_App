@@ -34,12 +34,15 @@ import { useShallow } from 'zustand/react/shallow';
 import ChatMessageItem from "../../components/ChatMessageItem";
 import { messagesFromPages } from '../../utils/messageTimeline';
 import { useChatStore } from "../../stores/chatStore";
+import { useChatStore as useReceiptsStore } from "../../chat/store";
+import { useNotificationStore } from "../../stores/notificationStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useChannelStore } from "../../stores/channelStore";
 import { useThemeStore } from "../../stores/themeStore";
 import { useLaterStore } from "../../stores/laterStore";
 import { laterAPI, pinsAPI, messageAPI, threadAPI, channelAPI } from "../../services/api";
 import { emitTyping, getSocket } from "../../services/socket";
+import { messageTimeline, supportsProjectActivity, hasReadReceipt } from "../../utils/projectActivity";
 import { AppAvatar, AppScreen, HeaderBackButton, MobileFileCard } from "../../components/common";
 import KeyboardAwareContainer from "../../components/common/KeyboardAwareContainer";
 import RichText from "../../components/RichText";
@@ -52,7 +55,9 @@ import EmojiPickerModal from "../../components/EmojiPickerModal";
 import ReminderModal from "../../components/ReminderModal";
 import AudioMessagePlayer from "../../components/AudioMessagePlayer";
 import VideoMessagePlayer from "../../components/VideoMessagePlayer";
-import { Hash, MoreVertical, Users, Search, Pin, Lock, Volume2, FileText, Folder, Settings, Trash2, LogOut } from "lucide-react-native";
+import { Hash, MoreVertical, Users, Search, Pin, Lock, Volume2, FileText, Folder, Settings, Trash2, LogOut, Activity, Headphones } from "lucide-react-native";
+import { useHuddleStore } from "../../stores/huddleStore";
+import { useHuddleUiStore } from "../../stores/huddleUiStore";
 import EditChannelModal from "../../components/EditChannelModal";
 import { getChannelPermissions } from "../../utils/channelOrigin";
 import { getErrorStatus, isCanceledError, isChannelAccessDeniedError } from "../../utils/channelAccess";
@@ -105,10 +110,12 @@ const formatDateSeparator = (dateStr) => {
 
 
 
+const EMPTY_ARRAY = [];
+
 // ─── ChatScreen ──────────────────────────────────────────────────────────────
 
 const ChatScreen = ({ route, navigation }) => {
-  const { channelId, channelName, initialTab, canvasId: deepLinkCanvasId, messageId: targetMessageId } = route.params || {};
+  const { channelId, channelName, initialTab, activityOnly = false, canvasId: deepLinkCanvasId, messageId: targetMessageId } = route.params || {};
   const { isTablet, isDesktop, width } = useResponsive();
   const maxBubbleWidth = isTablet || isDesktop || width > 600 ? 580 : '85%';
 
@@ -153,7 +160,7 @@ const ChatScreen = ({ route, navigation }) => {
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const activeWorkspace = useWorkspaceStore((s) => s.activeWorkspace);
   const deleteChannel = useChannelStore((s) => s.deleteChannel);
-  const { data: channels = [] } = useChannels(activeWorkspaceId);
+  const { data: channels = EMPTY_ARRAY } = useChannels(activeWorkspaceId);
   const knownChannelInWorkspace = useMemo(
     () => channels.some((ch) => String(ch._id) === String(channelId)),
     [channels, channelId]
@@ -167,13 +174,13 @@ const ChatScreen = ({ route, navigation }) => {
       setChannelAccessState('granted');
     }
   }, [messagesData?.pages?.length, channelAccessState]);
-  const { data: channelMembers = [], error: channelMembersError } = useChannelMembers(channelId, {
+  const { data: channelMembers = EMPTY_ARRAY, error: channelMembersError } = useChannelMembers(channelId, {
     enabled: Boolean(channelId && activeWorkspaceId) && (knownChannelInWorkspace || channelAccessState === 'granted'),
   });
   const markAsRead = useChannelStore((s) => s.markAsRead);
   const { colors } = useThemeStore(useShallow((s) => ({ colors: s.colors })));
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { data: workspaceMembers = [] } = useWorkspaceMembers(activeWorkspaceId);
+  const { data: workspaceMembers = EMPTY_ARRAY } = useWorkspaceMembers(activeWorkspaceId);
   const toggleSaveMessage = useLaterStore((s) => s.toggleSaveMessage);
   const isMessageSaved = useLaterStore((s) => s.isMessageSaved);
 
@@ -379,12 +386,69 @@ const ChatScreen = ({ route, navigation }) => {
     loadThreadAndNavigate();
   }, [threadId, isLoadingMessages, messages, channelId, channelName, navigation, highlightedMessageIdFromParam, route.params]);
 
-  const displayedMessages = useMemo(
+  const channel = useMemo(
+    () => channels.find((ch) => String(ch._id) === String(channelId)),
+    [channels, channelId]
+  );
+
+  const readReceipts = useReceiptsStore((s) => s.readReceipts);
+  const addReadReceipt = useReceiptsStore((s) => s.addReadReceipt);
+  const isHuddleActive = useHuddleStore((s) => Boolean(s.byChannel[channelId]?.huddle));
+  const [activeTab, setActiveTab] = useState(activityOnly || initialTab === 'activity' ? 'activity' : 'messages');
+
+  useEffect(() => {
+    setActiveTab(activityOnly || initialTab === 'activity' ? 'activity' : 'messages');
+  }, [channelId, initialTab, activityOnly]);
+
+  const showProjectActivity = useMemo(
+    () => supportsProjectActivity(channel, activeWorkspaceId),
+    [channel, activeWorkspaceId]
+  );
+
+  const rootMessages = useMemo(
     // Thread replies (messages with threadId set) belong exclusively in the
     // Thread Details screen. Filter them out here as a client-side safety net
     // in case any slip through the socket or API layer filtering.
-    () => [...messages].filter(m => !m.threadId).reverse(),
+    () => messages.filter((m) => !m.threadId),
     [messages]
+  );
+
+  const { activityMessages, conversationMessages } = useMemo(() => {
+    if (!showProjectActivity) {
+      return { activityMessages: [], conversationMessages: rootMessages };
+    }
+    const tabs = { activity: [], messages: [] };
+    for (const msg of rootMessages) {
+      tabs[messageTimeline(channel, msg, activeWorkspaceId)].push(msg);
+    }
+    return { activityMessages: tabs.activity, conversationMessages: tabs.messages };
+  }, [channel, rootMessages, showProjectActivity, activeWorkspaceId]);
+
+  const unreadActivityCount = useMemo(() => {
+    if (!showProjectActivity || !user?._id) return 0;
+    return activityMessages.reduce(
+      (count, msg) => count + (hasReadReceipt(msg, readReceipts, user._id) ? 0 : 1),
+      0
+    );
+  }, [activityMessages, user?._id, readReceipts, showProjectActivity]);
+
+  const targetTimeline = useMemo(() => {
+    const targetId = jumpToMessageId || targetMessageId;
+    if (!targetId || !showProjectActivity) return null;
+    if (activityMessages.some((m) => String(m._id) === String(targetId))) return 'activity';
+    if (conversationMessages.some((m) => String(m._id) === String(targetId))) return 'messages';
+    return null;
+  }, [jumpToMessageId, targetMessageId, showProjectActivity, activityMessages, conversationMessages]);
+
+  useEffect(() => {
+    if (targetTimeline) setActiveTab(targetTimeline);
+  }, [targetTimeline]);
+
+  const visibleTab = targetTimeline || (activeTab === 'activity' && !showProjectActivity ? 'messages' : activeTab);
+
+  const displayedMessages = useMemo(
+    () => [...(visibleTab === 'activity' ? activityMessages : conversationMessages)].reverse(),
+    [visibleTab, activityMessages, conversationMessages]
   );
 
   // Scrolling and highlighting target message from Later Panel / reply taps
@@ -438,10 +502,6 @@ const ChatScreen = ({ route, navigation }) => {
       .filter(([id]) => id !== selfId)
       .map(([, name]) => name);
   }));
-  const channel = useMemo(
-    () => channels.find((ch) => ch._id === channelId),
-    [channels, channelId]
-  );
 
   // Full user objects from useChannelMembers — has avatar, name, onlineStatus
   const channelMembersArr = Array.isArray(channelMembers) ? channelMembers : [];
@@ -683,24 +743,41 @@ const ChatScreen = ({ route, navigation }) => {
     };
   }, [channelId, navigation]);
 
+  const readReceiptTrackerRef = useRef({ channelId: null, messageIds: new Set() });
   useEffect(() => {
-    if (channelId && channelAccessState === 'granted') {
-      // Only auto-mark read while the app is foregrounded
-      if (AppState.currentState !== 'active') return;
+    if (readReceiptTrackerRef.current.channelId !== channelId) {
+      readReceiptTrackerRef.current = { channelId, messageIds: new Set() };
+    }
+    if (!channelId || channelAccessState !== 'granted' || !user?._id) return;
+    if (AppState.currentState !== 'active') return;
 
+    if (visibleTab === 'messages') {
       markAsRead(channelId);
-      
-      const socket = getSocket();
-      if (socket && socket.connected && messages.length > 0) {
-        messages.forEach(msg => {
-          const authorId = typeof msg.authorId === 'object' ? msg.authorId?._id : msg.authorId;
-          if (authorId !== user?._id) {
-            socket.emit('message:read', { messageId: msg._id, channelId });
-          }
-        });
+    }
+
+    const socket = getSocket();
+    if (!socket || !socket.connected) return;
+
+    const markedIds = readReceiptTrackerRef.current.messageIds;
+    const rawVisibleMessages = visibleTab === 'activity' ? activityMessages : conversationMessages;
+    for (const msg of rawVisibleMessages) {
+      const messageId = msg?._id;
+      const authorId = typeof msg?.authorId === 'object' ? msg.authorId?._id : msg?.authorId;
+      if (!messageId || !authorId || String(authorId) === String(user._id) || markedIds.has(String(messageId))) {
+        continue;
+      }
+      if (visibleTab === 'activity' && hasReadReceipt(msg, readReceipts, user._id)) {
+        markedIds.add(String(messageId));
+        continue;
+      }
+      socket.emit('message:read', { messageId, channelId });
+      markedIds.add(String(messageId));
+      useNotificationStore.getState().syncReadState({ messageId });
+      if (visibleTab === 'activity') {
+        addReadReceipt(messageId, { userId: user._id, readAt: new Date().toISOString() });
       }
     }
-  }, [channelId, channelAccessState, messages.length, markAsRead]);
+  }, [channelId, channelAccessState, visibleTab, activityMessages, conversationMessages, user?._id, readReceipts, addReadReceipt, markAsRead]);
 
   // Debounced search — avoid re-running on every displayedMessages change
   const searchTimeoutRef = useRef(null);
@@ -785,7 +862,7 @@ const ChatScreen = ({ route, navigation }) => {
   );
 
   // ─── Render: Date Separator ───────────────────────────────────────────────
-  const renderDateSeparator = (dateStr) => (
+  const renderDateSeparator = useCallback((dateStr) => (
     <View style={styles.dateSeparatorContainer} key={`date-${dateStr}`}>
       <View style={[styles.dateSeparatorLine, { backgroundColor: colors.border }]} />
       <Text style={[styles.dateSeparatorText, { color: colors.textSecondary }]}>
@@ -793,7 +870,30 @@ const ChatScreen = ({ route, navigation }) => {
       </Text>
       <View style={[styles.dateSeparatorLine, { backgroundColor: colors.border }]} />
     </View>
-  );
+  ), [styles, colors.border, colors.textSecondary]);
+
+  const displayedMessagesRef = useRef(displayedMessages);
+  displayedMessagesRef.current = displayedMessages;
+
+  const messageById = useMemo(() => {
+    const map = new Map();
+    for (const m of displayedMessages) {
+      if (m?._id != null) map.set(String(m._id), m);
+    }
+    return map;
+  }, [displayedMessages]);
+  const messageByIdRef = useRef(messageById);
+  messageByIdRef.current = messageById;
+
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const channelHasMoreRef = useRef(channelHasMore);
+  channelHasMoreRef.current = channelHasMore;
+  const fetchNextPageRef = useRef(fetchNextPage);
+  fetchNextPageRef.current = fetchNextPage;
+
+  const searchStateRef = useRef({ highlightedMessageId, searchQuery, searchResults, currentMatch });
+  searchStateRef.current = { highlightedMessageId, searchQuery, searchResults, currentMatch };
 
   const handleReplyPreviewPress = useCallback(async (parentId) => {
     if (!parentId) return;
@@ -806,7 +906,7 @@ const ChatScreen = ({ route, navigation }) => {
 
     // Check whether the target is already in the TanStack Query cache
     const findIndex = () => {
-      const list = [...messages].reverse(); // displayedMessages order
+      const list = [...messagesRef.current].reverse(); // displayedMessages order
       return list.findIndex((m) => String(m._id) === targetId);
     };
 
@@ -816,9 +916,9 @@ const ChatScreen = ({ route, navigation }) => {
     // Page older history until we find it (or give up)
     let attempts = 0;
     while (attempts < 12) {
-      if (!channelHasMore || messages.length === 0) break;
+      if (!channelHasMoreRef.current || messagesRef.current.length === 0) break;
       try {
-        await fetchNextPage(); // loads the next older page (no args needed)
+        await fetchNextPageRef.current(); // loads the next older page (no args needed)
       } catch (_) {
         break;
       }
@@ -827,56 +927,33 @@ const ChatScreen = ({ route, navigation }) => {
       if (index !== -1) break;
     }
     // jumpToMessageId + displayedMessages update will trigger scroll effect
-  }, [channelId, channelHasMore, messages, fetchNextPage]);
+  }, [channelId]);
 
   const renderMessage = useCallback(({ item, index, extraData }) => {
-    const prevItem = displayedMessages[index + 1];
-    const nextItem = displayedMessages[index - 1];
+    const currentMessages = displayedMessagesRef.current;
+    const prevItem = currentMessages[index + 1];
+    const nextItem = currentMessages[index - 1];
+    const activeSearch = extraData || searchStateRef.current;
 
-    // Enrich incomplete replyTo snapshots from the live parent message / members
-    let enrichedItem = item;
-    if (hasValidReplyTo(item.replyTo, item.parentMessageId)) {
-      const parentId = item.replyTo?.messageId || item.parentMessageId;
-      const parent = displayedMessages.find((m) => String(m._id) === String(parentId));
-      const members = channelMembers;
-      const resolvedName = resolveReplyToSenderName(item.replyTo, parent, members);
-      const resolvedContent = resolveReplyToContent(item.replyTo, parent);
-      const resolvedAttachment = resolveReplyToAttachment(item.replyTo, parent);
-
-      enrichedItem = {
-        ...item,
-        replyTo: {
-          ...(item.replyTo || {}),
-          messageId: parentId,
-          authorId:
-            item.replyTo?.authorId ||
-            parent?.authorId?._id ||
-            parent?.authorId ||
-            null,
-          senderName: resolvedName,
-          content: resolvedContent,
-          ...(resolvedAttachment ? { attachment: resolvedAttachment } : {}),
-        },
-      };
-    } else if (item.replyTo) {
-      // Strip empty schema-default replyTo so UI never treats this as a reply
-      enrichedItem = { ...item, replyTo: null };
-    }
+    const parentId = hasValidReplyTo(item.replyTo, item.parentMessageId)
+      ? (item.replyTo?.messageId || item.parentMessageId)
+      : null;
+    const replyParent = parentId != null ? messageByIdRef.current.get(String(parentId)) || null : null;
 
     return (
       <ChatMessageItem
-        item={enrichedItem}
+        item={item}
         prevItem={prevItem}
         nextItem={nextItem}
+        replyParent={replyParent}
         user={user}
         colors={colors}
         styles={styles}
-        searchQuery={searchQuery}
-        searchResults={searchResults}
-        currentMatch={currentMatch}
+        searchQuery={activeSearch.searchQuery}
+        searchResults={activeSearch.searchResults}
+        currentMatch={activeSearch.currentMatch}
         index={index}
-        
-        highlightedMessageId={extraData?.highlightedMessageId !== undefined ? extraData.highlightedMessageId : highlightedMessageId}
+        highlightedMessageId={activeSearch.highlightedMessageId}
         channelMembers={channelMembers}
         channelId={channelId}
         channelName={channelName}
@@ -891,11 +968,74 @@ const ChatScreen = ({ route, navigation }) => {
       />
     );
   }, [
-    displayedMessages, user, colors, styles, searchQuery, searchResults,
-    currentMatch, savedMessageIds, highlightedMessageId, channelMembers,
-    channelId, channelName, maxBubbleWidth, showMessageActions, addReaction,
-    removeReaction, setEmojiPickerTarget, navigation, handleReplyPreviewPress
+    user, colors, styles, channelMembers, channelId, channelName,
+    maxBubbleWidth, showMessageActions, addReaction, removeReaction,
+    setEmojiPickerTarget, navigation, renderDateSeparator, handleReplyPreviewPress,
   ]);
+
+  const handleListScroll = useCallback((e) => {
+    // Inverted list: offset 0 is the bottom
+    const offsetY = e.nativeEvent.contentOffset.y;
+    // Increased threshold to tolerate layout shifts
+    if (!isAutoScrolling.current) {
+      isAtBottomRef.current = offsetY <= 300;
+    }
+  }, []);
+
+  const handleListContentSizeChange = useCallback(() => {
+    // Don't fight reply-jump navigation by snapping back to bottom
+    if (jumpToMessageId) return;
+    if (pendingAutoScroll.current) {
+      isAutoScrolling.current = true;
+      flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
+      pendingAutoScroll.current = false;
+
+      if (autoScrollTimeout.current) clearTimeout(autoScrollTimeout.current);
+      autoScrollTimeout.current = setTimeout(() => {
+        isAutoScrolling.current = false;
+      }, 400);
+    }
+  }, [jumpToMessageId]);
+
+  const handleListEndReached = useCallback(() => {
+    // fetchNextPage() uses the stored nextCursor (oldest message _id of the last
+    // fetched page) to load the next batch of older messages. No args needed.
+    if (channelHasMore && !isLoadingMessages) {
+      fetchNextPage();
+    }
+  }, [channelHasMore, isLoadingMessages, fetchNextPage]);
+
+  const handleScrollToIndexFailed = useCallback((info) => {
+    const approx = Math.max(0, (info.averageItemLength || 72) * info.index);
+    flatListRef.current?.scrollToOffset({ offset: approx, animated: true });
+    setTimeout(() => {
+      try {
+        flatListRef.current?.scrollToIndex({
+          index: info.index,
+          animated: true,
+          viewPosition: 0.4,
+        });
+      } catch (e) {
+        // Ignore if it still fails
+      }
+    }, 250);
+  }, []);
+
+  const flatListContentStyle = useMemo(
+    () => [styles.messageList, { flexGrow: 1 }],
+    [styles.messageList]
+  );
+
+  const listFooterComponent = useMemo(
+    () =>
+      isLoadingMessages ? (
+        <ActivityIndicator
+          style={{ margin: moderateScale(10) }}
+          color={colors.primary}
+        />
+      ) : null,
+    [isLoadingMessages, colors.primary]
+  );
 
   const flatListExtraData = useMemo(
     () => ({ highlightedMessageId, searchQuery, searchResults, currentMatch, colors }),
@@ -923,6 +1063,7 @@ const ChatScreen = ({ route, navigation }) => {
 
         <TouchableOpacity 
           style={[styles.headerCenter, { backgroundColor: colors.card }]}
+          disabled={activityOnly}
           onPress={() => navigation.navigate("ChannelDetails", { channelId, channelName, memberCount })}
         >
           <View style={styles.headerPillContent}>
@@ -949,15 +1090,23 @@ const ChatScreen = ({ route, navigation }) => {
           </View>
           {!isDM && (
             <View style={styles.headerSubtitle}>
-              <Text style={[styles.memberCount, { color: colors.textSecondary }]}>
-                {memberCount} Members
-              </Text>
-              <>
-                <Text style={[styles.memberCount, { color: colors.textSecondary }]}> • </Text>
+              {activityOnly ? (
                 <Text style={[styles.memberCount, { color: colors.textSecondary }]}>
-                  {1 + (channel?.canvasTabs?.length || 0)} Tab
+                  Activity
                 </Text>
-              </>
+              ) : (
+                <>
+                  <Text style={[styles.memberCount, { color: colors.textSecondary }]}>
+                    {memberCount} Members
+                  </Text>
+                  <>
+                    <Text style={[styles.memberCount, { color: colors.textSecondary }]}> • </Text>
+                    <Text style={[styles.memberCount, { color: colors.textSecondary }]}>
+                      {1 + (channel?.canvasTabs?.length || 0)} Tab
+                    </Text>
+                  </>
+                </>
+              )}
             </View>
           )}
 
@@ -975,12 +1124,14 @@ const ChatScreen = ({ route, navigation }) => {
               </TouchableOpacity>
             </>
           )} */}
-          <TouchableOpacity
-            style={[styles.headerActionButton, { backgroundColor: colors.card }]}
-            onPress={() => setShowOptions(!showOptions)}
-          >
-            <MoreVertical size={20} color={colors.textPrimary} />
-          </TouchableOpacity>
+          {!activityOnly && (
+            <TouchableOpacity
+              style={[styles.headerActionButton, { backgroundColor: colors.card }]}
+              onPress={() => setShowOptions(!showOptions)}
+            >
+              <MoreVertical size={20} color={colors.textPrimary} />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -1027,6 +1178,62 @@ const ChatScreen = ({ route, navigation }) => {
                   </Text>
                 </View>
               </TouchableOpacity>
+
+              {!isDM && (
+                <TouchableOpacity
+                  testID="chat-options-huddles"
+                  style={styles.cardOptionItem}
+                  onPress={() => {
+                    setShowOptions(false);
+                    useHuddleUiStore.getState().openPanel({ channelId, label: 'Huddle' });
+                  }}
+                >
+                  <View style={styles.cardOptionLeft}>
+                    <Headphones size={20} color={isHuddleActive ? '#00856b' : colors.textPrimary} />
+                    <Text style={[styles.cardOptionText, { color: isHuddleActive ? '#00856b' : colors.textPrimary }]}>
+                      {isHuddleActive ? "Huddle active" : "Huddles"}
+                    </Text>
+                  </View>
+                  {isHuddleActive && (
+                    <View
+                      style={{
+                        width: scale(8),
+                        height: scale(8),
+                        borderRadius: scale(4),
+                        backgroundColor: '#10b981',
+                      }}
+                    />
+                  )}
+                </TouchableOpacity>
+              )}
+
+              {!isDM && showProjectActivity && (
+                <TouchableOpacity
+                  testID="chat-options-activity"
+                  style={styles.cardOptionItem}
+                  onPress={() => {
+                    setShowOptions(false);
+                    navigation.navigate("ChannelActivity", {
+                      channelId,
+                      channelName: channelNameToShow,
+                    });
+                  }}
+                >
+                  <View style={styles.cardOptionLeft}>
+                    <Activity size={20} color={colors.textPrimary} />
+                    <Text style={[styles.cardOptionText, { color: colors.textPrimary }]}>
+                      Activity
+                    </Text>
+                  </View>
+                  {unreadActivityCount > 0 && (
+                    <View style={[styles.tabBadge, { backgroundColor: colors.primary }]}>
+                      <Text style={[styles.tabBadgeText, { color: colors.textOnPrimary || '#FFFFFF' }]}>
+                        {unreadActivityCount > 99 ? '99+' : unreadActivityCount}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              )}
 
               <TouchableOpacity
                 style={styles.cardOptionItem}
@@ -1147,7 +1354,7 @@ const ChatScreen = ({ route, navigation }) => {
         </>
       )}
 
-        <HuddlePanel channelId={channelId} />
+        {!activityOnly && isDM && <HuddlePanel channelId={channelId} />}
         <KeyboardAwareContainer
           style={{ flex: 1 }}
           {...keyboardProps}
@@ -1164,77 +1371,30 @@ const ChatScreen = ({ route, navigation }) => {
             maxToRenderPerBatch={10}
             windowSize={11}
             removeClippedSubviews={Platform.OS === 'android'}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          contentContainerStyle={[styles.messageList, { flexGrow: 1 }]}
-          onScroll={(e) => {
-            // Inverted list: offset 0 is the bottom
-            const offsetY = e.nativeEvent.contentOffset.y;
-            // Increased threshold to tolerate layout shifts
-            if (!isAutoScrolling.current) {
-              isAtBottomRef.current = offsetY <= 300;
-            }
-          }}
-          scrollEventThrottle={16}
-          onContentSizeChange={() => {
-            // Don't fight reply-jump navigation by snapping back to bottom
-            if (jumpToMessageId) return;
-            if (pendingAutoScroll.current) {
-              isAutoScrolling.current = true;
-              flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
-              pendingAutoScroll.current = false;
-
-              if (autoScrollTimeout.current) clearTimeout(autoScrollTimeout.current);
-              autoScrollTimeout.current = setTimeout(() => {
-                isAutoScrolling.current = false;
-              }, 400);
-            }
-          }}
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          onEndReached={() => {
-            // fetchNextPage() uses the stored nextCursor (oldest message _id of the last
-            // fetched page) to load the next batch of older messages. No args needed.
-            if (channelHasMore && !isLoadingMessages) {
-              fetchNextPage();
-            }
-          }}
-          onEndReachedThreshold={0.3}
-          onScrollToIndexFailed={(info) => {
-            const approx = Math.max(0, (info.averageItemLength || 72) * info.index);
-            flatListRef.current?.scrollToOffset({ offset: approx, animated: true });
-            setTimeout(() => {
-              try {
-                flatListRef.current?.scrollToIndex({
-                  index: info.index,
-                  animated: true,
-                  viewPosition: 0.4,
-                });
-              } catch (e) {
-                // Ignore if it still fails
-              }
-            }, 250);
-          }}
-          ListFooterComponent={
-            isLoadingMessages ? (
-              <ActivityIndicator
-                style={{ margin: moderateScale(10) }}
-                color={colors.primary}
-              />
-            ) : null
-          }
-          ListEmptyComponent={null}
-        />
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={flatListContentStyle}
+            onScroll={handleListScroll}
+            scrollEventThrottle={16}
+            onContentSizeChange={handleListContentSizeChange}
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            onEndReached={handleListEndReached}
+            onEndReachedThreshold={0.3}
+            onScrollToIndexFailed={handleScrollToIndexFailed}
+            ListFooterComponent={listFooterComponent}
+            ListEmptyComponent={null}
+          />
 
         {!isLoadingMessages && displayedMessages.length === 0 && (
           <View style={styles.emptyContainer}>
             <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-              No messages yet
+              {visibleTab === 'activity' ? 'No project activity yet' : 'No messages yet'}
             </Text>
           </View>
         )}
 
         {/* Typing Indicator */}
-        {typingUsers.length > 0 && (
+        {visibleTab !== 'activity' && typingUsers.length > 0 && (
           <View style={styles.typingIndicator}>
             <Text style={[styles.typingText, { color: colors.textSecondary }]}>
               {typingUsers.join(", ")} {typingUsers.length === 1 ? "is" : "are"}{" "}
@@ -1260,41 +1420,43 @@ const ChatScreen = ({ route, navigation }) => {
           />
         )}
         {/* Message Composer */}
-        <View>
-          <MessageComposer
-            channelId={channelId}
-            channelName={channelName}
-            workspaceId={activeWorkspaceId}
-            colors={colors}
-            text={text}
-            onChangeText={setText}
-            channelMembers={channelMembers}
-            members={channelMembers}
-            onSend={async (content, options) => {
-              if (editingMessage) {
-                await editMessage({ messageId: editingMessage._id, channelId, content, htmlContent: options?.htmlContent, fileReferences: options?.fileReferences });
-                setEditingMessage(null);
-              } else {
+        {visibleTab !== 'activity' && (
+          <View>
+            <MessageComposer
+              channelId={channelId}
+              channelName={channelName}
+              workspaceId={activeWorkspaceId}
+              colors={colors}
+              text={text}
+              onChangeText={setText}
+              channelMembers={channelMembers}
+              members={channelMembers}
+              onSend={async (content, options) => {
+                if (editingMessage) {
+                  await editMessage({ messageId: editingMessage._id, channelId, content, htmlContent: options?.htmlContent, fileReferences: options?.fileReferences });
+                  setEditingMessage(null);
+                } else {
+                  pendingAutoScroll.current = true;
+                  await sendMessage({ channelId, content, options, tempId: options?._clientMessageId || `temp-${Date.now()}-${Math.random().toString(36).substr(2, 5)}` });
+                }
+              }}
+              onSchedule={handleSchedule}
+              onStageMedia={async (files, options) => {
                 pendingAutoScroll.current = true;
-                await sendMessage({ channelId, content, options, tempId: options?._clientMessageId || `temp-${Date.now()}-${Math.random().toString(36).substr(2, 5)}` });
-              }
-            }}
-            onSchedule={handleSchedule}
-            onStageMedia={async (files, options) => {
-              pendingAutoScroll.current = true;
-              await Promise.all(files.map(file => sendMessage({ channelId, content: '', tempId: file._clientMessageId,
-                options: { ...options, _stageOnly: true, optimisticAttachments: [{ ...file, url: file.localPreviewUri || file._tempUri || file.uri || file.url }] },
-              })));
-            }}
-            onMediaFailed={file => queryClient.setQueryData(queryKeys.messages(channelId), old => old?.pages ? {
-              ...old, pages: old.pages.map(page => ({ ...page, items: page.items.filter(message => message._id !== file._clientMessageId) })),
-            } : old)}
-            replyingTo={replyingTo}
-            editingMessage={editingMessage}
-            onCancelReply={() => { setReplyingTo(null); }}
-            onCancelEdit={() => { setEditingMessage(null); setText(""); }}
-          />
-        </View>
+                await Promise.all(files.map(file => sendMessage({ channelId, content: '', tempId: file._clientMessageId,
+                  options: { ...options, _stageOnly: true, optimisticAttachments: [{ ...file, url: file.localPreviewUri || file._tempUri || file.uri || file.url }] },
+                })));
+              }}
+              onMediaFailed={file => queryClient.setQueryData(queryKeys.messages(channelId), old => old?.pages ? {
+                ...old, pages: old.pages.map(page => ({ ...page, items: page.items.filter(message => message._id !== file._clientMessageId) })),
+              } : old)}
+              replyingTo={replyingTo}
+              editingMessage={editingMessage}
+              onCancelReply={() => { setReplyingTo(null); }}
+              onCancelEdit={() => { setEditingMessage(null); setText(""); }}
+            />
+          </View>
+        )}
       </KeyboardAwareContainer>
 
       {/* Reminder Modal */}
@@ -1507,7 +1669,7 @@ const ChatScreen = ({ route, navigation }) => {
   );
 };
 
-const createStyles = (colors) =>
+export const createStyles = (colors) =>
   StyleSheet.create({
     container: {
       flex: 1,
@@ -1919,6 +2081,18 @@ const createStyles = (colors) =>
       right: moderateScale(12),
       height: moderateScale(2),
       borderRadius: moderateScale(1),
+    },
+    tabBadge: {
+      minWidth: scale(18),
+      height: verticalScale(18),
+      borderRadius: moderateScale(9),
+      paddingHorizontal: scale(5),
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    tabBadgeText: {
+      fontSize: moderateScale(10),
+      fontWeight: '700',
     },
     canvasTabContent: {
       flexGrow: 1,

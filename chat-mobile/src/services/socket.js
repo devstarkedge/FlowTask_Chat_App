@@ -7,6 +7,21 @@ import storage from './storage';
 import ENV from '../config/environment';
 import logger from '../utils/logger';
 import { handleUserProfileUpdated } from './userProfileEvents';
+
+// Track recently processed socket notification IDs to prevent duplicate counts
+const seenNotificationEvents = new Map();
+function isDuplicateNotificationEvent(notification) {
+  const id = notification?._id || notification?.notificationId;
+  if (!id) return false;
+  const now = Date.now();
+  for (const [seenId, seenAt] of seenNotificationEvents) {
+    if (now - seenAt > 5 * 60 * 1000) seenNotificationEvents.delete(seenId);
+  }
+  const key = String(id);
+  if (seenNotificationEvents.has(key)) return true;
+  seenNotificationEvents.set(key, now);
+  return false;
+}
 import {
   updateThreadReplyInCache,
   removeThreadReplyFromCache,
@@ -621,6 +636,7 @@ export const connectSocket = async () => {
   // Notification Events
   socket.on('notification', ({ notification }) => {
     if (!notification) return;
+    if (isDuplicateNotificationEvent(notification)) return;
 
     // Suppress in-app toast/local notification when actively viewing that chat
     // (mirrors web). Critical notifications still surface.

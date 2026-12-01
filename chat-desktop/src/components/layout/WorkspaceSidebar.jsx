@@ -17,6 +17,7 @@ import SetStatusModal from "../chat/SetStatusModal";
 import HoverPreview from "./HoverPreview";
 import useHoverPanelController from "./hooks/useHoverPanelController";
 import { CHAT_FEATURE_FLAGS } from "../../config/featureFlags";
+import { isImplicitDepartmentChannel } from "../../utils/channelOrigin";
 
 
 const NAV_ITEMS = [
@@ -54,6 +55,14 @@ const WorkspaceSidebar = memo(function WorkspaceSidebar() {
     const ch = allChannels.find((c) => c._id === channelId);
     return ch?.type === 'dm' ? sum + (count || 0) : sum;
   }, 0);
+
+  // Whether any non-DM channel has unread messages — red dot on the Home nav icon
+  const hasChannelUnread = Object.entries(unreads).some(([channelId, count]) => {
+    if (!count || count <= 0) return false;
+    const ch = allChannels.find((c) => String(c._id) === String(channelId));
+    if (!ch || ch.isArchived || isImplicitDepartmentChannel(ch)) return false;
+    return ch.type !== 'dm' && ch.type !== 'self' && !ch.isSelfDM && !ch.isSelf;
+  });
   const savedCount = useLaterStore((s) => s.savedMessages.filter(m => m.status === 'in_progress' && !(m.type === "standalone" && m.canvasRef)).length);
   const savedCanvasCount = useCanvasStore((s) => s.savedCanvases.filter(c => c.savedForLaterStatus === 'in_progress').length);
   
@@ -203,6 +212,20 @@ const WorkspaceSidebar = memo(function WorkspaceSidebar() {
             data-tooltip={item.label}
           >
             <item.icon size={20} />
+            {item.id === "home" && hasChannelUnread && (
+              <span
+                className="absolute rounded-full pointer-events-none"
+                aria-label="Unread channel messages"
+                style={{
+                  top: "6px",
+                  right: "6px",
+                  width: "9px",
+                  height: "9px",
+                  background: "var(--accent-red, #ef4444)",
+                  boxShadow: "0 0 0 2px var(--sidebar-bg-dark, var(--bg-workspace-sidebar))",
+                }}
+              />
+            )}
             {item.id === "dms" && dmUnreadCount > 0 && (
               <span
                 className="absolute shadow-[0_0_0_2px_var(--bg-workspace-sidebar)] flex items-center justify-center rounded-full text-[10px] font-bold"
@@ -212,7 +235,7 @@ const WorkspaceSidebar = memo(function WorkspaceSidebar() {
                   minWidth: "16px",
                   height: "16px",
                   padding: "0 4px",
-                  background: "var(--accent-primary)",
+                  background: "var(--accent-red, #ef4444)",
                   color: "white",
                 }}
               >

@@ -8,7 +8,6 @@ import { NavigationContainer, createNavigationContainerRef } from "@react-naviga
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './src/queries/queryClient';
-import { restoreNavigationState, saveNavigationState, isNavigationEntryUrl } from './src/services/navigationRecovery';
 
 import AppNavigator from "./src/navigation/AppNavigation";
 import { useAuthStore } from "./src/stores/authStore";
@@ -66,7 +65,7 @@ export default function App() {
   const activeWorkspaceId = useWorkspaceStore((state) => state?.activeWorkspaceId ?? null);
   const themeSubscriptionRef = useRef(null);
   const [workspaceHydrated, setWorkspaceHydrated] = useState(() => useWorkspaceStore.persist.hasHydrated());
-  const [navigationRestore, setNavigationRestore] = useState({ ready: false, state: undefined });
+  const isStartupReady = authInitialized && workspaceHydrated;
 
   useEffect(() => {
     let cancelled = false;
@@ -77,20 +76,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (navigationRestore.ready || !authInitialized || !workspaceHydrated) return;
-    let cancelled = false;
-    (async () => {
-      const initialUrl = await Linking.getInitialURL();
-      const state = accessToken ? await restoreNavigationState(userId, activeWorkspaceId, isNavigationEntryUrl(initialUrl) ? initialUrl : null) : undefined;
-      if (!cancelled) setNavigationRestore({ ready: true, state });
-    })().catch(error => {
-      console.warn('[Navigation] Restore failed:', error?.message);
-      if (!cancelled) setNavigationRestore({ ready: true, state: undefined });
-    });
-    return () => { cancelled = true; };
-  }, [authInitialized, workspaceHydrated, accessToken, userId, activeWorkspaceId, navigationRestore.ready]);
-
-  useEffect(() => {
     // Quickly hide native splash so our custom branded screen with logo appears
     const timer = setTimeout(() => {
       SplashScreen.hideAsync().catch(() => {});
@@ -99,26 +84,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (navigationRestore.ready && authInitialized) {
+    if (isStartupReady) {
       SplashScreen.hideAsync().catch(() => {});
     }
-  }, [navigationRestore.ready, authInitialized]);
-
-  const persistNavigation = state => {
-    if (!accessToken) return;
-    saveNavigationState(userId, activeWorkspaceId, state, () => {
-      const auth = useAuthStore.getState();
-      return !!auth.accessToken && (auth.user?._id || auth.user?.id) === userId
-        && useWorkspaceStore.getState().activeWorkspaceId === activeWorkspaceId;
-    }).catch(error => console.warn('[Navigation] Save failed:', error?.message));
-  };
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => {
-      if (state !== 'active' && navigationRef.isReady()) persistNavigation(navigationRef.getRootState());
-    });
-    return () => subscription.remove();
-  }, [accessToken, userId, activeWorkspaceId]);
+  }, [isStartupReady]);
 
 
 
@@ -228,17 +197,14 @@ export default function App() {
           <ErrorBoundary>
             <ThemeProvider>
               <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
-                {navigationRestore.ready ? (
+                {isStartupReady ? (
                   <NavigationContainer
                     ref={navigationRef}
                     linking={linking}
-                    initialState={navigationRestore.state}
                     onReady={() => {
-                      persistNavigation(navigationRef.getRootState());
                       handlePushNavigationReady();
                     }}
-                    onStateChange={(state) => {
-                      persistNavigation(state);
+                    onStateChange={() => {
                       handlePushNavigationReady();
                     }}
                   >

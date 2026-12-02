@@ -52,6 +52,7 @@ export async function startNativeCallLifetime(microphone){
 }
 export function setHuddleSpeaker(enabled){audio?.setForceSpeakerphoneOn(enabled?true:null);}
 export function setHuddleMicrophoneMute(muted){audio?.setMicrophoneMute?.(Boolean(muted));}
+export function stopIOSScreenBroadcast(){if(Platform.OS==='ios')NativeModules.TaskChatHuddle?.stopBroadcast?.();}
 export function stopNativeCallAudio(){pendingCapture?.();NativeModules.TaskChatHuddle?.stop();audio?.setMicrophoneMute?.(false);audio?.stop();audio=null;}
 export function nativeCaptureDevices(){
   const rtc=ensureNativeCalling();

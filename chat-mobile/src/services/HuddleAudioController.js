@@ -265,8 +265,7 @@ export class HuddleAudioController {
   pause() {
     this.audioMixer.stop();
     this.cameraStream?.getTracks().forEach(track=>{track.enabled=false;});
-    releaseStream(this.screenStream);this.screenStream=null;
-    this.update({localScreenStream:null,remoteScreenStream:null,remoteScreenStreams:{}});
+    this.update({remoteScreenStream:null,remoteScreenStreams:{}});
     this.initialized=false;this.pending=[];this.closePeer();
     this.stream?.getAudioTracks().forEach(track=>{track.enabled=false;});
     if(this.context)this.update({connection:'reconnecting'});

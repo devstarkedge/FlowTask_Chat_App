@@ -7,7 +7,7 @@ import {useHuddleStore} from '../stores/huddleStore';
 import {useHuddleAudioStore} from '../stores/huddleAudioStore';
 import {HuddleAudioController} from './HuddleAudioController';
 import {HuddleSfuController} from './HuddleSfuController';
-import {ensureNativeCalling,nativeCallAudio,stopNativeCallAudio,setHuddleMicrophoneMute,nativeCaptureDevices,microphonePermission,cameraPermission,startNativeCallLifetime} from '../features/huddle/services/nativeMedia.service';
+import {ensureNativeCalling,nativeCallAudio,stopNativeCallAudio,stopIOSScreenBroadcast,setHuddleMicrophoneMute,nativeCaptureDevices,microphonePermission,cameraPermission,startNativeCallLifetime} from '../features/huddle/services/nativeMedia.service';
 import {prepareScreenTrack} from '../features/huddle/services/screenQuality.service';
 
 
@@ -150,6 +150,11 @@ export async function retryHuddleAudio() {
     let data=await audioRequest('audio-ready',{channelId:session.channelId,muted:controller.muted});
     if(!currentSession(session,epoch))return false;
     if(controller.cameraStream){await audioRequest('camera-state',{channelId:session.channelId,enabled:true});data=await audioRequest('audio-config',{channelId:session.channelId});if(!currentSession(session,epoch))return false;}
+    if(controller.screenStream){
+      const liveScreen=controller.screenStream.getVideoTracks().some(t=>t.readyState!=='ended');
+      if(liveScreen){await audioRequest('screen-state',{channelId:session.channelId,sharing:true});data=await audioRequest('audio-config',{channelId:session.channelId});if(!currentSession(session,epoch))return false;}
+      else{await controller.setScreen(null);stopIOSScreenBroadcast();await audioRequest('screen-state',{channelId:session.channelId,sharing:false}).catch(()=>{});}
+    }
     useHuddleStore.getState().ingest(session.channelId,data.state);
     selectController(data.mediaMode || 'p2p');controller.restoreTracks();await controller.configure(data);if(!currentSession(session,epoch))return false;scheduleRenewal(data.mediaExpiresAt || data.expiresAt,data.mediaRenewAfterMs);
     return true;
@@ -261,6 +266,7 @@ export async function toggleHuddleScreen() {
   try {
     if(controller.screenStream) {
       await controller.setScreen(null);
+      stopIOSScreenBroadcast();
       const data=await audioRequest('screen-state',{channelId:session.channelId,sharing:false});
       if(currentSession(session,epoch))useHuddleStore.getState().ingest(session.channelId,data.state);
       return;
@@ -280,7 +286,7 @@ export async function toggleHuddleScreen() {
     await controller.setScreen(stream);
     if(!currentSession(session,epoch)){releaseCapture();return;}
     globalThis.electronAPI?.setHuddleScreenSharing?.(true);
-    source.getVideoTracks()[0].onended=()=>{if(currentSession(session,epoch))toggleHuddleScreen();};
+    source.getVideoTracks()[0].onended=()=>{if(currentSession(session,epoch) && controller?.screenStream===source)toggleHuddleScreen();};
   } catch(error) {
     releaseCapture();
     if(currentSession(session,epoch))globalThis.electronAPI?.setHuddleScreenSharing?.(false);

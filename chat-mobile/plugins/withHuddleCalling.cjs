@@ -77,15 +77,35 @@ public final class HuddleCallPackage implements ReactPackage {
 }
 `;
 
+const notificationIcon=`<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M21,3H3C1.9,3 1,3.9 1,5v14c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V5C23,3.9 22.1,3 21,3zM21,19H3V5h18V19zM10,15l5,-3 -5,-3V15z"/>
+</vector>
+`;
+
 function registerPackage(contents,language){
-  if(contents.includes('com.taskchat.huddle.HuddleCallPackage'))return contents;
-  if(language==='kt' && contents.includes('PackageList(this).packages.apply {'))return contents.replace('PackageList(this).packages.apply {','PackageList(this).packages.apply {\n              add(com.taskchat.huddle.HuddleCallPackage())');
-  const java=/((?:List<ReactPackage>|var) packages = new PackageList\(this\).getPackages\(\);)/;
-  if(language==='java' && java.test(contents))return contents.replace(java,'$1\n        packages.add(new com.taskchat.huddle.HuddleCallPackage());');
-  throw new Error('Could not register TaskChat Huddle lifetime service in MainApplication.');
+  if(!contents.includes('com.taskchat.huddle.HuddleCallPackage')){
+    if(language==='kt' && contents.includes('PackageList(this).packages.apply {'))contents=contents.replace('PackageList(this).packages.apply {','PackageList(this).packages.apply {\n              add(com.taskchat.huddle.HuddleCallPackage())');
+    else {
+      const java=/((?:List<ReactPackage>|var) packages = new PackageList\(this\).getPackages\(\);)/;
+      if(language==='java' && java.test(contents))contents=contents.replace(java,'$1\n        packages.add(new com.taskchat.huddle.HuddleCallPackage());');
+      else throw new Error('Could not register TaskChat Huddle lifetime service in MainApplication.');
+    }
+  }
+  if(!contents.includes('enableMediaProjectionService')){
+    if(language==='kt' && contents.includes('super.onCreate()'))contents=contents.replace('super.onCreate()','super.onCreate()\n    com.oney.WebRTCModule.WebRTCModuleOptions.getInstance().enableMediaProjectionService = true');
+    else if(language==='java' && contents.includes('super.onCreate();'))contents=contents.replace('super.onCreate();','super.onCreate();\n    com.oney.WebRTCModule.WebRTCModuleOptions.getInstance().enableMediaProjectionService = true;');
+  }
+  return contents;
 }
 function withHuddleCalling(config){
-  config=AndroidConfig.Permissions.withPermissions(config,['android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_MICROPHONE','android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK','android.permission.WAKE_LOCK']);
+  config=AndroidConfig.Permissions.withPermissions(config,['android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_MICROPHONE','android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK','android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION','android.permission.WAKE_LOCK']);
   config=withAndroidManifest(config,mod=>{
     const app=AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
     app.service=app.service || [];
@@ -96,6 +116,9 @@ function withHuddleCalling(config){
   return withDangerousMod(config,['android',async mod=>{
     const directory=path.join(mod.modRequest.platformProjectRoot,'app/src/main/java/com/taskchat/huddle');fs.mkdirSync(directory,{recursive:true});
     for(const [name,contents] of Object.entries({'HuddleCallService.java':service,'HuddleCallModule.java':moduleSource,'HuddleCallPackage.java':packageSource}))fs.writeFileSync(path.join(directory,name),contents);
+    const drawableDir=path.join(mod.modRequest.platformProjectRoot,'app/src/main/res/drawable');fs.mkdirSync(drawableDir,{recursive:true});
+    const iconPath=path.join(drawableDir,'ic_notification.xml');
+    if(!fs.existsSync(iconPath))fs.writeFileSync(iconPath,notificationIcon);
     return mod;
   }]);
 }

@@ -1,5 +1,6 @@
 import ReplayKit
 import CoreImage
+import CoreGraphics
 import ImageIO
 import Darwin
 
@@ -61,7 +62,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
       guard fd >= 0 else { return false }
       var noSignal: Int32 = 1
       setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-      var timeout = timeval(tv_sec: 2, tv_usec: 0)
+      var timeout = timeval(tv_sec: 5, tv_usec: 0)
       setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
       let result = withUnsafePointer(to: &address) { pointer in pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
       if result == 0 { socketFD = fd; return true }
@@ -74,9 +75,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
     lock.lock(); let running = active; lock.unlock()
     guard running, let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
     guard openSocket() else { fail("TaskChat could not connect to the Huddle. Reopen TaskChat and share again."); return }
-    let image = CIImage(cvPixelBuffer: buffer)
+    // Downscale high-DPI Retina frames (max 1280px on longest edge) to stay well
+    // below the iOS 50 MB Broadcast Upload Extension Jetsam memory limit.
+    let rawImage = CIImage(cvPixelBuffer: buffer)
+    let rawWidth = rawImage.extent.width
+    let rawHeight = rawImage.extent.height
+    let maxDimension: CGFloat = 1280.0
+    let longest = max(rawWidth, rawHeight)
+    let scale = longest > maxDimension ? (maxDimension / longest) : 1.0
+    let image = scale < 1.0 ? rawImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) : rawImage
+    let outWidth = max(1, Int(image.extent.width.rounded()))
+    let outHeight = max(1, Int(image.extent.height.rounded()))
     let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-    guard var jpeg = imageContext.jpegRepresentation(of: image, colorSpace: CGColorSpaceCreateDeviceRGB(), options: [quality: 0.9]) else { return }
+    guard var jpeg = imageContext.jpegRepresentation(of: image, colorSpace: CGColorSpaceCreateDeviceRGB(), options: [quality: 0.72]) else { return }
     // The native receiver initially reads 10 KiB before learning the body size.
     // A legal JPEG comment keeps tiny/blank frames above that boundary, so a
     // coalesced socket read cannot accidentally consume the next frame header.
@@ -88,18 +99,24 @@ final class SampleHandler: RPBroadcastSampleHandler {
       jpeg.insert(contentsOf: comment, at: 2)
     }
     let orientation = (CMGetAttachment(sample, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)?.intValue ?? 1
-    let header = "HTTP/1.1 200 OK\r\nContent-Length: \(jpeg.count)\r\nBuffer-Width: \(CVPixelBufferGetWidth(buffer))\r\nBuffer-Height: \(CVPixelBufferGetHeight(buffer))\r\nBuffer-Orientation: \(orientation)\r\n\r\n"
+    let header = "HTTP/1.1 200 OK\r\nContent-Length: \(jpeg.count)\r\nBuffer-Width: \(outWidth)\r\nBuffer-Height: \(outHeight)\r\nBuffer-Orientation: \(orientation)\r\n\r\n"
     var packet = Data(header.utf8); packet.append(jpeg)
+    var transientTimeout = false
     let sent = packet.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Bool in
       var offset = 0
       while offset < bytes.count {
         let written = Darwin.send(socketFD, bytes.baseAddress!.advanced(by: offset), bytes.count - offset, 0)
         if written < 0 && errno == EINTR { continue }
+        if written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && offset == 0 {
+          transientTimeout = true
+          return false
+        }
         if written <= 0 { return false }
         offset += written
       }
       return true
     }
+    if transientTimeout { return }
     if !sent { fail("The Huddle screen share has ended."); return }
     if !announced { announced = true; notify("started") }
   }

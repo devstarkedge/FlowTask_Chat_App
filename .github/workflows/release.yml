@@ -111,8 +111,8 @@ jobs:
         with:
           name: windows-release-assets
           path: |
-            chat-desktop/dist-electron/*.exe
-            chat-desktop/dist-electron/*.exe.blockmap
+            chat-desktop/dist-electron/TaskChat-Setup-${{ needs.detect-version.outputs.version }}.exe
+            chat-desktop/dist-electron/TaskChat-Setup-${{ needs.detect-version.outputs.version }}.exe.blockmap
             chat-desktop/dist-electron/latest.yml
           if-no-files-found: error
           retention-days: 1
@@ -258,14 +258,41 @@ jobs:
       - name: Create or update release with Windows assets
         shell: bash
         run: |
+          set -euo pipefail
           TAG="${{ needs.detect-version.outputs.tag_name }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            for asset in release-assets/*; do
-              gh release upload "$TAG" "$asset" --clobber
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Creating draft release $TAG before uploading assets."
+            gh release create "$TAG" --draft --title "TaskChat $TAG" --notes-file release-notes.md
+          fi
+
+          for asset in release-assets/*; do
+            uploaded=false
+            for attempt in 1 2 3; do
+              echo "Uploading $(basename "$asset") (attempt $attempt/3)."
+              if gh release upload "$TAG" "$asset" --clobber; then
+                uploaded=true
+                break
+              fi
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 5)); fi
             done
-            gh release edit "$TAG" --draft=false --latest --title "TaskChat $TAG" --notes-file release-notes.md
-          else
-            gh release create "$TAG" release-assets/* --title "TaskChat $TAG" --notes-file release-notes.md --latest
+            if [ "$uploaded" != true ]; then
+              echo "ERROR: Failed to upload $asset after 3 attempts."
+              exit 1
+            fi
+          done
+
+          published=false
+          for attempt in 1 2 3; do
+            echo "Publishing release $TAG (attempt $attempt/3)."
+            if gh release edit "$TAG" --draft=false --latest --title "TaskChat $TAG" --notes-file release-notes.md; then
+              published=true
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 5)); fi
+          done
+          if [ "$published" != true ]; then
+            echo "ERROR: Assets uploaded, but release $TAG could not be published after 3 attempts."
+            exit 1
           fi
 
           published_assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"

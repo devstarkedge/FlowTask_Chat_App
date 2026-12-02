@@ -242,7 +242,8 @@ function initUpdater(mainWindow, options = {}) {
 
   // Configure autoUpdater
   au.autoDownload = true; // Automatically download new updates in background
-  au.autoInstallOnAppQuit = true;
+  // Keep updates explicit: users install a downloaded release with Restart Now.
+  au.autoInstallOnAppQuit = false;
 
   // Logger
   au.logger = {

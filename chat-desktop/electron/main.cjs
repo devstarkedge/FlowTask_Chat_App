@@ -74,7 +74,7 @@ if (!gotTheLock) {
   // Do not initialize windows, sessions or the tray in the duplicate process.
   return;
 } else {
-  if (process.platform !== 'win32') app.on('second-instance', showMainWindow);
+  app.on('second-instance', showMainWindow);
 }
 let peerOrigin = '';
 if (process.platform === 'win32') {
@@ -194,8 +194,11 @@ function createWindow() {
 
   // Open external links in default browser instead of the Electron app
 
-  // Prevent closing, hide to tray instead
+  // Closing the Windows window must end the old renderer process so the next
+  // launch loads any desktop update that was installed while the app was open.
+  // Keep the existing close-to-tray behavior on macOS and Linux.
   mainWindow.on('close', (event) => {
+    if (process.platform === 'win32') return;
     if (!isQuitting) {
       event.preventDefault();
       mainWindow.hide();

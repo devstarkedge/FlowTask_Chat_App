@@ -16,8 +16,16 @@ const files = fs.readdirSync(assetsDir);
 console.log('[validate-assets] Files found:', files);
 
 // Criteria checks
-const winInstaller = files.find(f => f.endsWith('.exe'));
-const winBlockmap = files.find(f => f.endsWith('.exe.blockmap'));
+const expectedWindowsInstaller = expectedVersion
+  ? `TaskChat-Setup-${expectedVersion}.exe`
+  : files.find(f => /^TaskChat-Setup-.+\.exe$/.test(f));
+const winInstaller = expectedWindowsInstaller && files.includes(expectedWindowsInstaller)
+  ? expectedWindowsInstaller
+  : null;
+const expectedWindowsBlockmap = winInstaller ? `${winInstaller}.blockmap` : null;
+const winBlockmap = expectedWindowsBlockmap && files.includes(expectedWindowsBlockmap)
+  ? expectedWindowsBlockmap
+  : null;
 const winYaml = files.find(f => f === 'latest.yml');
 
 const macDmg = files.find(f => f.endsWith('.dmg'));
@@ -61,6 +69,12 @@ if (!winYaml) {
     const content = fs.readFileSync(path.join(assetsDir, winYaml), 'utf8');
     if (!content.includes(`version: ${expectedVersion}`) && !content.includes(`version: '${expectedVersion}'`) && !content.includes(`version: "${expectedVersion}"`)) {
       errors.push(`Windows latest.yml does not match expected version ${expectedVersion}`);
+    }
+    if (winInstaller) {
+      const manifestPath = content.match(/^path:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim();
+      if (manifestPath && manifestPath !== winInstaller) {
+        errors.push(`Windows latest.yml points to ${manifestPath}, expected ${winInstaller}`);
+      }
     }
   }
 }

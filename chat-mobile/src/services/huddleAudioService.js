@@ -102,7 +102,7 @@ export function startHuddleAudio(channelId,session) {
 
 async function beginHuddleAudio(channelId,session) {
   const epoch=audioEpoch;
-  ensureController();nativeCallAudio();
+  ensureController();nativeCallAudio(Boolean(useHuddleAudioStore.getState().speaker));
   update({connection:useHuddleAudioStore.getState().joinWithoutMicrophone?'preparing':'requesting-microphone',error:null,errorCode:null});
   let stream;
   try {
@@ -137,7 +137,7 @@ async function beginHuddleAudio(channelId,session) {
 
 export function stopHuddleAudio() {
   audioEpoch++;starting=null;restarting=null;microphone.stopLocalStream({stopTracks:microphone.stream!==controller?.stream});stopNativeCallAudio();huddleLogger.debug('CLEANUP');clearTimeout(renewTimer);renewTimer=null;controller?.stop();
-  update({deafened:false,playbackBlocked:false,invitation:null,withoutMicrophone:false,micBusy:false,cameraBusy:false,cameraFacing:'user',screenBusy:false,reconnectDeadline:null});
+  update({speaker:false,deafened:false,playbackBlocked:false,invitation:null,withoutMicrophone:false,micBusy:false,cameraBusy:false,cameraFacing:'user',screenBusy:false,reconnectDeadline:null});
 }
 
 export async function retryHuddleAudio() {

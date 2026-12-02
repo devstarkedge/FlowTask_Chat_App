@@ -40,16 +40,17 @@ export async function cameraPermission(){
     }
   }
 }
-export function nativeCallAudio(){
+export function nativeCallAudio(speakerEnabled=false){
   if(!NativeModules.InCallManager)return;
   audio=require('react-native-incall-manager').default;
-  audio.start({media:'audio',auto:true});audio.setForceSpeakerphoneOn(true);
+  audio.start({media:'audio',auto:true});
+  audio.setForceSpeakerphoneOn(speakerEnabled?true:null);
 }
 export async function startNativeCallLifetime(microphone){
   if(!NativeModules.TaskChatHuddle)throw new Error('Install the updated native TaskChat build to enable background calling.');
   await NativeModules.TaskChatHuddle.start(Boolean(microphone));
 }
-export function setHuddleSpeaker(enabled){audio?.setForceSpeakerphoneOn(enabled);}
+export function setHuddleSpeaker(enabled){audio?.setForceSpeakerphoneOn(enabled?true:null);}
 export function setHuddleMicrophoneMute(muted){audio?.setMicrophoneMute?.(Boolean(muted));}
 export function stopNativeCallAudio(){pendingCapture?.();NativeModules.TaskChatHuddle?.stop();audio?.setMicrophoneMute?.(false);audio?.stop();audio=null;}
 export function nativeCaptureDevices(){

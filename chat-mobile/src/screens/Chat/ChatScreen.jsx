@@ -1179,33 +1179,31 @@ const ChatScreen = ({ route, navigation }) => {
                 </View>
               </TouchableOpacity>
 
-              {!isDM && (
-                <TouchableOpacity
-                  testID="chat-options-huddles"
-                  style={styles.cardOptionItem}
-                  onPress={() => {
-                    setShowOptions(false);
-                    useHuddleUiStore.getState().openPanel({ channelId, label: 'Huddle' });
-                  }}
-                >
-                  <View style={styles.cardOptionLeft}>
-                    <Headphones size={20} color={isHuddleActive ? '#00856b' : colors.textPrimary} />
-                    <Text style={[styles.cardOptionText, { color: isHuddleActive ? '#00856b' : colors.textPrimary }]}>
-                      {isHuddleActive ? "Huddle active" : "Huddles"}
-                    </Text>
-                  </View>
-                  {isHuddleActive && (
-                    <View
-                      style={{
-                        width: scale(8),
-                        height: scale(8),
-                        borderRadius: scale(4),
-                        backgroundColor: '#10b981',
-                      }}
-                    />
-                  )}
-                </TouchableOpacity>
-              )}
+              <TouchableOpacity
+                testID="chat-options-huddles"
+                style={styles.cardOptionItem}
+                onPress={() => {
+                  setShowOptions(false);
+                  useHuddleUiStore.getState().openPanel({ channelId, label: 'Huddle' });
+                }}
+              >
+                <View style={styles.cardOptionLeft}>
+                  <Headphones size={20} color={isHuddleActive ? '#00856b' : colors.textPrimary} />
+                  <Text style={[styles.cardOptionText, { color: isHuddleActive ? '#00856b' : colors.textPrimary }]}>
+                    {isHuddleActive ? "Huddle active" : "Huddles"}
+                  </Text>
+                </View>
+                {isHuddleActive && (
+                  <View
+                    style={{
+                      width: scale(8),
+                      height: scale(8),
+                      borderRadius: scale(4),
+                      backgroundColor: '#10b981',
+                    }}
+                  />
+                )}
+              </TouchableOpacity>
 
               {!isDM && showProjectActivity && (
                 <TouchableOpacity
@@ -1354,7 +1352,6 @@ const ChatScreen = ({ route, navigation }) => {
         </>
       )}
 
-        {!activityOnly && isDM && <HuddlePanel channelId={channelId} />}
         <KeyboardAwareContainer
           style={{ flex: 1 }}
           {...keyboardProps}

@@ -145,6 +145,7 @@ const ChannelDetailsScreen = ({ route, navigation }) => {
           </View>
           
           <View style={{ width: '100%', marginTop: verticalScale(12), borderBottomWidth: 1, borderBottomColor: colors.border }}>
+            <HuddlePanel channelId={channelId} variant="details" />
             <DetailItem icon={Users} label="View Profile" colors={colors} onPress={() => navigation.navigate('UserProfile', { user: displayUser, channelId })} />
             <DetailItem icon={FileText} label="Canvas" colors={colors} onPress={() => navigation.navigate('CanvasList', { channelId, channelName: dmName })} />
           </View>

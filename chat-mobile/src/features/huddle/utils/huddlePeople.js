@@ -1,3 +1,18 @@
+/**
+ * Derive uppercase call avatar initials from a participant's display name:
+ * first character of the first word and first character of the last word
+ * (or single character for one-word names), falling back to '?' when empty.
+ */
+export function getParticipantInitials(name) {
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  if (!trimmed) return '?';
+  const parts = trimmed.split(/\s+/);
+  const first = Array.from(parts[0])[0] || '';
+  if (parts.length === 1) return first.toUpperCase() || '?';
+  const last = Array.from(parts[parts.length - 1])[0] || '';
+  return `${first}${last}`.toUpperCase() || '?';
+}
+
 // Presentation groups people; transports must keep the original device sessions.
 export function huddlePeople(participants=[],localSessionId) {
   const groups=new Map();

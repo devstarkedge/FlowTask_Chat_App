@@ -45,7 +45,7 @@ import {
   Phone,
 } from 'lucide-react-native';
 
-import { huddlePeople } from '../utils/huddlePeople';
+import { huddlePeople, getParticipantInitials } from '../utils/huddlePeople';
 import { useHuddleStore } from '../../../stores/huddleStore';
 import { useHuddleAudioStore } from '../../../stores/huddleAudioStore';
 import { useHuddleUiStore } from '../../../stores/huddleUiStore';
@@ -434,7 +434,7 @@ export default function HuddleOverlay() {
   const [notesOpen, setNotesOpen] = useState(false);
   const [joining, setJoining] = useState(false);
   const [inviteError, setInviteError] = useState('');
-  const [speaker, setSpeaker] = useState(true);
+  const speaker = Boolean(audio.speaker);
   const [screenFullscreen, setScreenFullscreen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [showReactionsBar, setShowReactionsBar] = useState(true);
@@ -547,7 +547,7 @@ export default function HuddleOverlay() {
     const camera = isSelf ? audio.localCameraStream : audio.remoteCameraStreams[p.id];
     const isSpeaking = Boolean(audio.speakingSessions?.[p.id]);
     const isMuted = isSelf ? audio.muted : p.muted;
-    const initials = (p.name || '?').trim().slice(0, 2).toUpperCase();
+    const initials = getParticipantInitials(p.name);
     const avatarColor = getAvatarBg(p.name);
     const mirrorVideo = isSelf ? audio.cameraFacing !== 'environment' : false;
 
@@ -956,7 +956,7 @@ export default function HuddleOverlay() {
                         accessibilityLabel={speaker ? 'Switch to earpiece' : 'Switch to speaker'}
                         onPress={() => {
                           const next = !speaker;
-                          setSpeaker(next);
+                          audio.update({ speaker: next });
                           setHuddleSpeaker(next);
                         }}
                         style={[

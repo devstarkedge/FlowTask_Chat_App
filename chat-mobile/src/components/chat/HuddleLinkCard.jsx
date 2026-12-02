@@ -12,6 +12,7 @@ import { scale, verticalScale, moderateScale } from '../../utils/responsive';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_WIDTH = Math.min(Math.max(SCREEN_WIDTH * 0.74, 270), 320);
+const EMPTY_PARTICIPANTS = [];
 
 export default function HuddleLinkCard({ link, channelId: currentChannelId, channelName: currentChannelName, colors }) {
   const [copied, setCopied] = React.useState(false);
@@ -19,7 +20,9 @@ export default function HuddleLinkCard({ link, channelId: currentChannelId, chan
   const ownName = useAuthStore((state) => state.user?.name);
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId);
   const active = useHuddleStore((state) => Boolean(state.byChannel?.[link?.channelId]?.huddle));
-  const participants = useHuddleStore((state) => state.byChannel?.[link?.channelId]?.participants || []);
+  const participants = useHuddleStore(
+    (state) => state.byChannel?.[link?.channelId]?.participants || EMPTY_PARTICIPANTS
+  );
   const joined = useHuddleStore((state) => state.session?.channelId === link?.channelId);
   const openPanel = useHuddleUiStore((state) => state.openPanel);
 

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, Modal, SafeAreaView } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Modal } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import AppVideo from './common/AppVideo';
 import { Play, X, Loader2 } from 'lucide-react-native';
 import { scale, moderateScale } from '../utils/responsive';

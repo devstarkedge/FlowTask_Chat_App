@@ -7,8 +7,8 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  SafeAreaView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppAvatar } from './common';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
 import { useAuthStore } from '../stores/authStore';

@@ -201,6 +201,9 @@ export const useAuthStore = create((set, get) => ({
       const { useUIStore } = await import('./uiStore');
       const { useNotificationStore } = await import('./notificationStore');
       const { useNotificationPrefStore } = await import('./notificationPrefStore');
+      const { useUserProfileStore } = await import('./userProfileStore');
+
+      useUserProfileStore.getState().clearProfiles();
 
       useChannelStore.setState({ activeChannelId: null, unreads: {} });
       console.log('[Logout] Channel store reset.');

@@ -3,6 +3,11 @@ import { queryClient } from './queryClient';
 import { queryKeys } from './queryKeys';
 import { orderMessageRecords } from '../utils/messageTimeline';
 
+function normalizeChannelId(channelId) {
+  if (!channelId) return '';
+  return String(channelId?._id || channelId);
+}
+
 const STATUS_RANK = {
   pending: 0,
   sent: 1,
@@ -289,7 +294,9 @@ export const removeReactionFromThreadReplyCache = (replyId, emoji, userId) => {
 };
 
 export const reconcileMessageInCache = (channelId, tempId, serverMessage) => {
-  const queryKey = queryKeys.messages(channelId);
+  const cid = normalizeChannelId(channelId);
+  if (!cid) return;
+  const queryKey = queryKeys.messages(cid);
   const oldData = queryClient.getQueryData(queryKey);
   if (!oldData || !oldData.pages) return;
 
@@ -370,7 +377,9 @@ export const markMessageFailedInCache = (channelId, tempId, error) => {
 
 export const addMessageToCache = (channelId, message) => {
   if (!isVisibleReport(message)) return;
-  const queryKey = queryKeys.messages(channelId);
+  const cid = normalizeChannelId(channelId);
+  if (!cid) return;
+  const queryKey = queryKeys.messages(cid);
   const oldData = queryClient.getQueryData(queryKey);
   if (!oldData?.pages?.length) {
     queryClient.setQueryData(queryKey, {
@@ -411,7 +420,9 @@ export const addMessageToCache = (channelId, message) => {
 
 export const updateMessageInCache = (channelId, message) => {
   if (!isVisibleReport(message)) return;
-  const queryKey = queryKeys.messages(channelId);
+  const cid = normalizeChannelId(channelId);
+  if (!cid) return;
+  const queryKey = queryKeys.messages(cid);
   const oldData = queryClient.getQueryData(queryKey);
   if (!oldData || !oldData.pages) return;
 
@@ -423,7 +434,9 @@ export const updateMessageInCache = (channelId, message) => {
 };
 
 export const removeMessageFromCache = (channelId, messageId, hardDelete = false) => {
-  const queryKey = queryKeys.messages(channelId);
+  const cid = normalizeChannelId(channelId);
+  if (!cid) return;
+  const queryKey = queryKeys.messages(cid);
   const oldData = queryClient.getQueryData(queryKey);
   if (!oldData || !oldData.pages) return;
 

@@ -160,9 +160,9 @@ class MessageRepository {
 
   const sortOrder = direction === 'after' ? 1 : -1;
 
-  const messages = await Message.find(filter)
+  const rawMessages = await Message.find(filter)
     .sort({ _id: sortOrder })
-    .limit(limit)
+    .limit(limit + 1)
     .populate('authorId', 'name email avatar flowTaskUserId onlineStatus flowTaskProfileUpdatedAt')
       .populate('activityMeta.actorId', 'name email avatar flowTaskUserId onlineStatus flowTaskProfileUpdatedAt')
       .populate('activityMeta.targetUserId', 'name email avatar flowTaskUserId flowTaskProfileUpdatedAt')
@@ -172,9 +172,18 @@ class MessageRepository {
     })
     .lean();
 
+  const hasMore = rawMessages.length > limit;
+  const messages = hasMore ? rawMessages.slice(0, limit) : rawMessages;
+
   if (direction === 'before') {
     messages.reverse();
   }
+
+  // Compute cursor from the primary page boundary before injecting out-of-window quoted parents.
+  const boundaryDoc = direction === 'after'
+    ? messages[messages.length - 1]
+    : messages[0];
+  const nextCursor = hasMore && boundaryDoc ? boundaryDoc._id.toString() : null;
 
   // Normalize empty replyTo objects (legacy docs / schema defaults) to null
   for (const m of messages) {
@@ -251,7 +260,8 @@ class MessageRepository {
     }
   }
 
-  return decryptMessages(messages, workspaceId);
+  const items = await decryptMessages(messages, workspaceId);
+  return { items, hasMore, nextCursor };
 }
 
   /**

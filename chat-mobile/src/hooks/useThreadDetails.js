@@ -6,6 +6,7 @@ import { useLaterStore } from '../stores/laterStore';
 import { getMessageAttachments } from '../utils/mediaUtils';
 import { useThreadReplies, useSendThreadReply, useEditThreadReply, useDeleteThreadReply } from './queries/useThreadReplies';
 import { useMessages, useEditMessage } from './queries/useMessages';
+import { resolveMessageSender } from '../utils/senderUtils';
 import Toast from 'react-native-toast-message';
 
 export const useThreadDetails = ({ rootMessageId, channelId, highlightedMessageId }) => {
@@ -116,11 +117,7 @@ export const useThreadDetails = ({ rootMessageId, channelId, highlightedMessageI
   };
 
   const resolveAuthor = useCallback((msg) => {
-    if (!msg) return { _id: null };
-    const a = msg.authorId;
-    if (a && typeof a === 'object' && (a.name || a.email || a.avatar)) return a;
-    if (msg.senderSnapshot?.name) return msg.senderSnapshot;
-    return { _id: typeof a === 'string' ? a : a?._id };
+    return resolveMessageSender(msg) || { _id: null };
   }, []);
 
   return {

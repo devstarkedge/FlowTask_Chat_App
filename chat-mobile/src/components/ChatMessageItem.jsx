@@ -22,6 +22,7 @@ import { useLaterStore } from '../stores/laterStore';
 import logger from '../utils/logger';
 import { getFileKind, getMessageAttachments } from '../utils/mediaUtils';
 import { resolveReplyToSenderName, isGenericName, hasValidReplyTo, resolveReplyToContent, resolveReplyToAttachment } from '../utils/replyUtils';
+import { resolveMessageSender } from '../utils/senderUtils';
 
 // Helpers
 const getAuthorId = (item) => item?.authorId?._id || item?.authorId;
@@ -53,7 +54,7 @@ const ChatMessageItem = memo(({
 }) => {
   const isMe = item.authorId?._id === user?._id || item.authorId === user?._id;
   const isSystem = item.contentType === "system" && !item.activityMeta;
-  const messageSender = item.senderSnapshot?.name ? item.senderSnapshot : item.authorId;
+  const messageSender = resolveMessageSender(item);
   const senderName = messageSender?.name || messageSender?.displayName || '';
   const senderAvatar = messageSender?.avatar || '';
   const isFlowTaskBot = Boolean(
@@ -532,7 +533,7 @@ const ChatMessageItem = memo(({
                   rootContent: item.content,
                   rootHtmlContent: item.htmlContent,
                   replyCount: item.replyCount || 0,
-                  rootAuthor: item.senderSnapshot?.name ? item.senderSnapshot : item.authorId,
+                  rootAuthor: resolveMessageSender(item),
                 });
               }}
               activeOpacity={0.7}

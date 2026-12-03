@@ -10,6 +10,7 @@ import { queryClient } from '../../queries/queryClient';
 import { queryKeys } from '../../queries/queryKeys';
 import { useWorkspaceMembers } from '../../hooks/queries/useWorkspaceMembers';
 import { useMessages, useSendMessage, useEditMessage, useDeleteMessage } from '../../hooks/queries/useMessages';
+import { resolveMessageSender } from '../../utils/senderUtils';
 
 import {
   View,
@@ -135,6 +136,7 @@ const ChatScreen = ({ route, navigation }) => {
   const {
     data: messagesData,
     isLoading: isLoadingMessages,
+    isFetchingNextPage,
     hasNextPage: channelHasMore,
     fetchNextPage,       // load older messages (pagination)
     refetch: refetchMessages, // force a fresh first-page load
@@ -377,7 +379,7 @@ const ChatScreen = ({ route, navigation }) => {
         rootAudioMeta: rootMessage.audioMeta || undefined,
         rootVideoMeta: rootMessage.videoMeta || undefined,
         replyCount: rootMessage.replyCount || 0,
-        rootAuthor: rootMessage.senderSnapshot?.name ? rootMessage.senderSnapshot : rootMessage.authorId,
+        rootAuthor: resolveMessageSender(rootMessage),
         rootCreatedAt: rootMessage.createdAt,
         highlightedMessageId: highlightedMessageIdFromParam || null,
       });
@@ -646,7 +648,7 @@ const ChatScreen = ({ route, navigation }) => {
       try {
         if (!activeWorkspaceId) return;
         const queryState = queryClient.getQueryState(queryKeys.messages(channelId));
-        const hasCachedPages = (queryState?.data?.pages?.length || 0) > 0;
+        const hasCachedPages = (queryState?.data?.pages?.length || 0) > 0 && !queryState?.data?._historyIncomplete;
         const isStale = !queryState || queryState.isInvalidated || (Date.now() - (queryState.dataUpdatedAt || 0) > 30 * 1000);
         if (hasCachedPages && !isStale) {
           setChannelAccessState('granted');
@@ -1000,10 +1002,10 @@ const ChatScreen = ({ route, navigation }) => {
   const handleListEndReached = useCallback(() => {
     // fetchNextPage() uses the stored nextCursor (oldest message _id of the last
     // fetched page) to load the next batch of older messages. No args needed.
-    if (channelHasMore && !isLoadingMessages) {
+    if (channelHasMore && !isLoadingMessages && !isFetchingNextPage) {
       fetchNextPage();
     }
-  }, [channelHasMore, isLoadingMessages, fetchNextPage]);
+  }, [channelHasMore, isLoadingMessages, isFetchingNextPage, fetchNextPage]);
 
   const handleScrollToIndexFailed = useCallback((info) => {
     const approx = Math.max(0, (info.averageItemLength || 72) * info.index);
@@ -1028,13 +1030,13 @@ const ChatScreen = ({ route, navigation }) => {
 
   const listFooterComponent = useMemo(
     () =>
-      isLoadingMessages ? (
+      (isLoadingMessages || isFetchingNextPage) ? (
         <ActivityIndicator
           style={{ margin: moderateScale(10) }}
           color={colors.primary}
         />
       ) : null,
-    [isLoadingMessages, colors.primary]
+    [isLoadingMessages, isFetchingNextPage, colors.primary]
   );
 
   const flatListExtraData = useMemo(
@@ -1384,9 +1386,24 @@ const ChatScreen = ({ route, navigation }) => {
 
         {!isLoadingMessages && displayedMessages.length === 0 && (
           <View style={styles.emptyContainer}>
-            <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-              {visibleTab === 'activity' ? 'No project activity yet' : 'No messages yet'}
-            </Text>
+            {channelHasMore ? (
+              isFetchingNextPage ? (
+                <ActivityIndicator color={colors.primary} />
+              ) : (
+                <TouchableOpacity
+                  onPress={() => fetchNextPage()}
+                  style={{ paddingHorizontal: scale(16), paddingVertical: verticalScale(10), borderRadius: 8, backgroundColor: colors.card }}
+                >
+                  <Text style={[styles.emptyText, { color: colors.primary }]}>
+                    Load older messages
+                  </Text>
+                </TouchableOpacity>
+              )
+            ) : (
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                {visibleTab === 'activity' ? 'No project activity yet' : 'No messages yet'}
+              </Text>
+            )}
           </View>
         )}
 
@@ -1552,7 +1569,9 @@ const ChatScreen = ({ route, navigation }) => {
             senderSnapshot: {
               ...(msg?.senderSnapshot || {}),
               name: resolvedName,
-              avatar: msg?.senderSnapshot?.avatar || msg?.authorId?.avatar || null,
+              avatar: msg?.authorId && typeof msg.authorId === 'object' && Object.prototype.hasOwnProperty.call(msg.authorId, 'avatar')
+                ? msg.authorId.avatar
+                : (msg?.senderSnapshot?.avatar || null),
             },
             snapshotType: msg.contentType || msg.type,
             attachmentContext: actionAttachmentTarget,

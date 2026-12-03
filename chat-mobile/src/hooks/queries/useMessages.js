@@ -56,11 +56,13 @@ export const useMessages = (channelId, options = {}) => {
       if (!isReportingSnapshotCurrent(snapshot, channelId)) throw new Error("Reporting access changed; refresh messages.");
       let apiMessages = data?.data?.items || [];
       const hasMore = data?.data?.hasMore || false;
+      const serverNextCursor = data?.data?.nextCursor || null;
 
-      // The cursor for the NEXT (older) page is the OLDEST message in this page.
-      // The server uses $lt: cursor, so we pass the _id of apiMessages[0] (oldest).
+      // Prefer the server's primary page-boundary nextCursor so injected out-of-window
+      // quoted parents don't pull the cursor backward and skip intermediate history.
+      // Fall back to the oldest item in the page if the server didn't provide nextCursor.
       const oldestItem = apiMessages[0];
-      const nextCursor = hasMore && oldestItem ? oldestItem._id : null;
+      let nextCursor = hasMore ? (serverNextCursor || (oldestItem ? oldestItem._id : null)) : null;
 
       // ─── Merge with existing cache to preserve optimistic / socket messages ──
       // When TanStack Query refetches (after staleTime), we keep local-only items
@@ -73,7 +75,14 @@ export const useMessages = (channelId, options = {}) => {
           : (existingData.pageParams?.findIndex(param => String(param) === String(pageParam)) ?? -1);
 
         if (pageIndex !== -1 && existingData.pages[pageIndex]?.items) {
-          const existingItems = existingData.pages[pageIndex].items;
+          const existingPage = existingData.pages[pageIndex];
+          const existingItems = existingPage.items;
+          // If this page already anchored a nextCursor to an older boundary before
+          // new messages arrived at the top, keep the older boundary so subsequent
+          // cached pages don't shift and drop their oldest messages on refetch.
+          if (hasMore && existingPage.nextCursor && nextCursor && String(existingPage.nextCursor) < String(nextCursor)) {
+            nextCursor = existingPage.nextCursor;
+          }
           const existingById = new Map(existingItems.filter(m => m._id).map(m => [String(m._id), m]));
           const apiIds = new Set(apiMessages.map(m => String(m._id)));
 
@@ -263,6 +272,7 @@ export const useSendMessage = () => {
           return {
             pages: [{ items: [optimisticMessage], hasMore: false, nextCursor: null }],
             pageParams: [null],
+            _historyIncomplete: true,
           };
         }
         const newPages = [...old.pages];

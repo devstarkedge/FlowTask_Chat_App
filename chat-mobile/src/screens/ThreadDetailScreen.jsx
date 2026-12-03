@@ -575,7 +575,9 @@ const ThreadDetailScreen = ({ route, navigation }) => {
             senderSnapshot: {
               ...(msg?.senderSnapshot || {}),
               name: resolvedName,
-              avatar: msg?.senderSnapshot?.avatar || msg?.authorId?.avatar || null,
+              avatar: msg?.authorId && typeof msg.authorId === 'object' && Object.prototype.hasOwnProperty.call(msg.authorId, 'avatar')
+                ? msg.authorId.avatar
+                : (msg?.senderSnapshot?.avatar || null),
             },
             attachmentContext: actionAttachmentTarget,
           });

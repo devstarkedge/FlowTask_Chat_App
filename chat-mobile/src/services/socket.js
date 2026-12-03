@@ -231,17 +231,19 @@ export const connectSocket = async () => {
   // Message Events
   socket.on('message:create', ({ message }) => {
     const currentUserId = useAuthStore.getState().user?._id;
+    const cid = message?.channelId?._id || message?.channelId;
+    const channelIdStr = cid ? String(cid) : null;
 
     // Clear typing for the author as soon as their message arrives (before any early returns)
     const authorId = message?.authorId?._id || message?.authorId || message?.author?._id;
-    if (message?.channelId && authorId) {
-      useChatStore.getState().clearTyping(message.channelId, authorId);
+    if (channelIdStr && authorId) {
+      useChatStore.getState().clearTyping(channelIdStr, authorId);
     }
 
     // Skip if THIS device's own message is already in cache as a pending optimistic entry
     // (it will be reconciled via message:ack or onSuccess instead)
-    if (message.tempId) {
-      const cachedData = queryClient.client.getQueryData(queryKeys.keys.messages(message.channelId));
+    if (message.tempId && channelIdStr) {
+      const cachedData = queryClient.client.getQueryData(queryKeys.keys.messages(channelIdStr));
       const pages = cachedData?.pages || [];
       const isLocalPending = pages.some(page =>
         page.items?.some(m => m._id === message.tempId)
@@ -249,16 +251,15 @@ export const connectSocket = async () => {
       if (isLocalPending) return;
     }
     // Safety: don't add thread replies to main chat
-    if (message.threadId) return;
+    if (message.threadId || !channelIdStr) return;
 
-    addMessageToCache(message.channelId, message);
+    addMessageToCache(channelIdStr, message);
 
     // Notify backend that this message was successfully delivered to this mobile client
     if (message?._id && authorId && String(authorId) !== String(currentUserId)) {
-      const cid = message.channelId?._id || message.channelId;
       socket.emit('message:delivered', {
         messageId: message._id,
-        channelId: cid,
+        channelId: channelIdStr,
       });
     }
 
@@ -283,7 +284,8 @@ export const connectSocket = async () => {
         reconcileThreadReplyInCache(resolvedRootId, tempId, message);
       }
     } else {
-      reconcileMessageInCache(message.channelId, tempId, message);
+      const cid = message.channelId?._id || message.channelId;
+      if (cid) reconcileMessageInCache(String(cid), tempId, message);
     }
   });
 

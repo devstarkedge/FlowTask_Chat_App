@@ -82,6 +82,7 @@ const ChannelActivityScreen = ({ route, navigation }) => {
   const {
     data: messagesData,
     isLoading,
+    isFetchingNextPage,
     hasNextPage,
     fetchNextPage,
     refetch,
@@ -244,11 +245,16 @@ const ChannelActivityScreen = ({ route, navigation }) => {
           flexGrow: 1,
         }}
         onEndReached={() => {
-          if (hasNextPage && !isLoading) fetchNextPage();
+          if (hasNextPage && !isLoading && !isFetchingNextPage) fetchNextPage();
         }}
         onEndReachedThreshold={0.4}
         refreshing={false}
         onRefresh={refetch}
+        ListFooterComponent={
+          isFetchingNextPage ? (
+            <ActivityIndicator style={{ margin: moderateScale(10) }} color={colors.primary} />
+          ) : null
+        }
         ListEmptyComponent={
           isLoading ? (
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: verticalScale(40) }}>

@@ -22,6 +22,7 @@ import { useAuthStore } from '../stores/authStore';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
 
 import { useTranslation } from '../utils/i18n';
+import { resolveMessageSender } from '../utils/senderUtils';
 
 const ThreadsScreen = ({ navigation }) => {
   const { t } = useTranslation();
@@ -80,7 +81,7 @@ const ThreadsScreen = ({ navigation }) => {
 
   const handleThreadPress = useCallback((thread) => {
     const rootMsg = thread.rootMessageId || {};
-    const author = rootMsg.senderSnapshot?.name ? rootMsg.senderSnapshot : rootMsg.authorId;
+    const author = resolveMessageSender(rootMsg);
     navigation.navigate('ThreadDetail', { 
       rootMessageId: rootMsg._id || rootMsg,
       channelId: thread.channelId?._id || thread.channelId,
@@ -95,11 +96,7 @@ const ThreadsScreen = ({ navigation }) => {
   }, [navigation, getAttachments]);
 
   const resolveAuthor = useCallback((msg) => {
-    if (!msg) return { _id: null };
-    const a = msg.authorId;
-    if (a && typeof a === 'object' && (a.name || a.email || a.avatar)) return a;
-    if (msg.senderSnapshot?.name) return msg.senderSnapshot;
-    return { _id: typeof a === 'string' ? a : a?._id };
+    return resolveMessageSender(msg) || { _id: null };
   }, []);
 
   const renderMessage = useCallback((msg, isRoot = false, channelId = null) => {

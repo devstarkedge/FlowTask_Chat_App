@@ -23,6 +23,7 @@ import { ScreenLayout, ScreenHeader, LoadingState, EmptyState, AppAvatar, Header
 import RichText from '../components/RichText';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
 import { getMessageAttachments } from '../utils/mediaUtils';
+import { resolveMessageSender } from '../utils/senderUtils';
 
 const formatTime = (dateStr) => {
   if (!dateStr) return '';
@@ -90,7 +91,7 @@ const PinnedMessagesScreen = ({ route, navigation }) => {
   }, [navigation, channelId, channelName]);
 
   const renderItem = useCallback(({ item }) => {
-    const author = item.senderSnapshot?.name ? item.senderSnapshot : (item.authorId || {});
+    const author = resolveMessageSender(item) || {};
     const authorName = typeof author === 'string' ? 'Unknown' : (author.name || 'Unknown');
 
     // Attachments

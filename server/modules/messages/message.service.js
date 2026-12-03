@@ -610,7 +610,7 @@ class MessageService {
     const { limit, cursor } = parsePagination(query);
     const direction = query.direction || 'before';
 
-    const messages = await messageRepository.getChannelMessages(
+    const { items: rawMessages, hasMore, nextCursor } = await messageRepository.getChannelMessages(
       channelId,
       {
         limit,
@@ -621,9 +621,9 @@ class MessageService {
         isAdmin: membership?.role === 'admin' || membership?.role === 'owner',
       },
     );
-    const items = await attachReportingHistory(messages, userId, workspaceId);
+    const items = await attachReportingHistory(rawMessages, userId, workspaceId);
     for (const item of items) item.timelineTab = messageTimeline(channel, item, workspaceId);
-    return cursorPaginationResponse(items, limit, '_id');
+    return { items, hasMore, nextCursor };
   }
 
   /**

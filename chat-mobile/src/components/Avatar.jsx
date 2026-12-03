@@ -91,6 +91,8 @@ const Avatar = React.memo(
       <View style={[styles.container, style]}>
         {avatarSource && failedUrl !== avatarKey ? (
           <Image
+            key={avatarKey || 'avatar'}
+            testID="avatar-image"
             source={avatarSource}
             resizeMode="cover"
             style={[{ width: size, height: size, borderRadius: size / 2 }]}

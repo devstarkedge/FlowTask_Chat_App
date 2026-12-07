@@ -4,7 +4,6 @@ import Channel from '../channels/Channel.model.js';
 import ChannelMember from '../channels/ChannelMember.model.js';
 import ChatUser from '../users/ChatUser.model.js';
 import Message from '../messages/Message.model.js';
-import channelService from '../channels/channel.service.js';
 import {
   CHANNEL_MEMBER_ROLES,
   CHANNEL_TYPES,
@@ -34,7 +33,7 @@ function uniqueStringIds(ids) {
   return [...new Set((ids || []).filter(Boolean).map((id) => String(id)))];
 }
 
-function buildGroupChannelPayload(channel) {
+function buildPrivateChannelPayload(channel) {
   const raw = channel.toObject ? channel.toObject() : channel;
   return {
     _id: String(raw._id),
@@ -42,8 +41,6 @@ function buildGroupChannelPayload(channel) {
     slug: raw.slug,
     type: raw.type,
     visibility: raw.visibility,
-    dmParticipants: (raw.dmParticipants || []).map((id) => String(id)),
-    nameFromMembers: raw.nameFromMembers === true,
     huddleId: raw.huddleId ? String(raw.huddleId) : null,
     members: raw.members || [],
     memberCount: raw.memberCount ?? (raw.members?.length || 0),
@@ -60,7 +57,6 @@ export function createHuddleGroupChatService({
   ChannelMemberModel = ChannelMember,
   UserModel = ChatUser,
   MessageModel = Message,
-  decorateDMChannels = (channels, userId, wsId) => channelService._decorateDMChannels(channels, userId, wsId),
   emitUser = emitToUser,
   emitChannel = emitToChannel,
   joinRoom = joinChannelRoom,
@@ -71,10 +67,9 @@ export function createHuddleGroupChatService({
     const wsId = String(workspaceId);
     const groupId = String(groupChannel._id);
     const joinId = String(joiningUserId);
-    const existingIds = uniqueStringIds([
-      ...(groupChannel.dmParticipants || []),
-      ...(groupChannel.members || []).map((m) => m.userId?._id || m.userId),
-    ]);
+    const existingIds = uniqueStringIds(
+      (groupChannel.members || []).map((m) => m.userId?._id || m.userId),
+    );
 
     if (isNewGroup) {
       await Promise.all(
@@ -103,7 +98,7 @@ export function createHuddleGroupChatService({
               avatar: joinUser?.avatar || null,
             },
             contentType: 'system',
-            content: `${joinUser?.name || 'A teammate'} joined the call — group chat created`,
+            content: `${joinUser?.name || 'A teammate'} joined the call — private channel created`,
             createdAt,
             updatedAt: createdAt,
           },
@@ -111,7 +106,7 @@ export function createHuddleGroupChatService({
         { upsert: true, timestamps: false },
       );
 
-      const preview = 'Group chat created from huddle';
+      const preview = 'Private channel created from huddle';
       await ChannelModel.updateOne(
         { _id: groupChannel._id, workspaceId },
         { $set: { lastMessageAt: createdAt, lastMessagePreview: preview } },
@@ -119,11 +114,10 @@ export function createHuddleGroupChatService({
       groupChannel.lastMessageAt = createdAt;
       groupChannel.lastMessagePreview = preview;
 
-      const basePayload = buildGroupChannelPayload(groupChannel);
+      const payload = buildPrivateChannelPayload(groupChannel);
       for (const uid of existingIds) {
         joinRoom(uid, groupId, wsId);
-        const decorated = await decorateDMChannels([basePayload], uid, wsId);
-        emitUser(uid, SOCKET_EVENTS.CHANNEL_ADDED, { channel: decorated?.[0] || basePayload }, wsId);
+        emitUser(uid, SOCKET_EVENTS.CHANNEL_ADDED, { channel: payload }, wsId);
       }
 
       const savedMessage = await MessageModel.findById(systemMessageId).lean();
@@ -134,11 +128,8 @@ export function createHuddleGroupChatService({
       return { created: true, added: false, groupChannel };
     }
 
-    // Existing group chat: check if joining user is already a member (idempotency)
-    const alreadyParticipant = existingIds.includes(joinId)
-      && (groupChannel.members || []).some((m) => String(m.userId?._id || m.userId) === joinId);
-
-    if (alreadyParticipant) {
+    // Existing private channel: check if joining user is already a member (idempotency)
+    if (existingIds.includes(joinId)) {
       joinRoom(joinId, groupId, wsId);
       return { created: false, added: false, groupChannel };
     }
@@ -153,13 +144,6 @@ export function createHuddleGroupChatService({
       .slice(0, 80) || groupChannel.name;
 
     await ChannelModel.updateOne(
-      { _id: groupChannel._id, workspaceId },
-      {
-        $addToSet: { dmParticipants: joinId },
-        $set: { name: updatedName, memberCount: updatedIds.length },
-      },
-    );
-    await ChannelModel.updateOne(
       { _id: groupChannel._id, workspaceId, 'members.userId': { $ne: joinId } },
       {
         $push: {
@@ -169,7 +153,7 @@ export function createHuddleGroupChatService({
             joinedAt: now(),
           },
         },
-        $set: { memberCount: updatedIds.length },
+        $set: { name: updatedName, memberCount: updatedIds.length },
       },
     );
     await ChannelMemberModel.addMember(groupId, joinId, wsId, CHANNEL_MEMBER_ROLES.MEMBER);
@@ -177,7 +161,10 @@ export function createHuddleGroupChatService({
     const refreshed = await ChannelModel.findOne({ _id: groupChannel._id, workspaceId }).lean();
     const updatedChannel = refreshed || {
       ...(groupChannel.toObject ? groupChannel.toObject() : groupChannel),
-      dmParticipants: updatedIds,
+      members: [
+        ...(groupChannel.members || []),
+        { userId: joinId, role: CHANNEL_MEMBER_ROLES.MEMBER, joinedAt: now() },
+      ],
       memberCount: updatedIds.length,
       name: updatedName,
     };
@@ -210,25 +197,19 @@ export function createHuddleGroupChatService({
     );
     updatedChannel.lastMessageAt = joinTime;
 
-    const basePayload = buildGroupChannelPayload(updatedChannel);
+    const payload = buildPrivateChannelPayload(updatedChannel);
     joinRoom(joinId, groupId, wsId);
-    const decoratedForNew = await decorateDMChannels([basePayload], joinId, wsId);
-    emitUser(joinId, SOCKET_EVENTS.CHANNEL_ADDED, { channel: decoratedForNew?.[0] || basePayload }, wsId);
+    emitUser(joinId, SOCKET_EVENTS.CHANNEL_ADDED, { channel: payload }, wsId);
 
     for (const uid of existingIds) {
       if (uid === joinId) continue;
-      const decorated = await decorateDMChannels([basePayload], uid, wsId);
-      const item = decorated?.[0] || basePayload;
       emitUser(uid, SOCKET_EVENTS.CHANNEL_UPDATED, {
         channelId: groupId,
         updates: {
-          dmParticipants: item.dmParticipants,
-          dmParticipantNames: item.dmParticipantNames,
-          participants: item.participants,
-          members: item.members,
-          memberCount: item.memberCount,
-          name: item.name,
-          lastMessageAt: item.lastMessageAt,
+          members: payload.members,
+          memberCount: payload.memberCount,
+          name: payload.name,
+          lastMessageAt: payload.lastMessageAt,
         },
       }, wsId);
     }
@@ -249,7 +230,7 @@ export function createHuddleGroupChatService({
         .select('type dmParticipants workspaceId isArchived')
         .lean();
 
-      // Only convert ongoing 1-to-1 DM calls into a separate group chat.
+      // Only convert ongoing 1-to-1 DM calls into a separate private group channel.
       if (!channel || channel.isArchived || channel.type !== CHANNEL_TYPES.DM) return null;
       const baseParticipants = uniqueStringIds(channel.dmParticipants);
       if (baseParticipants.length !== 2) return null;
@@ -291,16 +272,41 @@ export function createHuddleGroupChatService({
         }
       }
 
-      // If only the original 2 DM participants have joined so far, do NOT create a group chat.
+      // If only the original 2 DM participants have joined so far, do NOT create a private group channel.
       if (baseParticipants.includes(joinId)) {
         return null;
       }
 
       const participantIds = uniqueStringIds([...baseParticipants, joinId]);
+
+      // Reuse an existing non-archived private channel with the exact same members if one already exists.
+      const existingSameGroup = await ChannelModel.findOne({
+        workspaceId,
+        type: CHANNEL_TYPES.PRIVATE,
+        visibility: CHANNEL_VISIBILITY.PRIVATE,
+        isArchived: { $ne: true },
+        'members.userId': { $all: participantIds },
+        memberCount: participantIds.length,
+      }).lean();
+
+      if (existingSameGroup) {
+        await HuddleModel.findOneAndUpdate(
+          { _id: huddle._id, groupChannelId: null },
+          { $set: { groupChannelId: existingSameGroup._id } },
+          { returnDocument: 'after' },
+        ).lean();
+        const wsId = String(workspaceId);
+        const groupId = String(existingSameGroup._id);
+        for (const uid of participantIds) {
+          joinRoom(uid, groupId, wsId);
+        }
+        return { created: false, reused: true, added: false, groupChannel: existingSameGroup };
+      }
+
       const users = await UserModel.find({ _id: { $in: participantIds } }).select('_id name').lean();
       const byId = new Map(users.map((u) => [String(u._id), u.name]));
       const groupName = participantIds.map((uid) => byId.get(uid)).filter(Boolean).join(', ').slice(0, 80) || 'Group Huddle';
-      const slug = `huddle-dm-${String(huddle._id)}`;
+      const slug = `huddle-group-${String(huddle._id)}`;
       const members = participantIds.map((uid) => ({
         userId: uid,
         role: uid === String(huddle.startedBy) ? CHANNEL_MEMBER_ROLES.OWNER : CHANNEL_MEMBER_ROLES.MEMBER,
@@ -311,11 +317,8 @@ export function createHuddleGroupChatService({
         createdGroup = await ChannelModel.create({
           name: groupName,
           slug,
-          type: CHANNEL_TYPES.DM,
+          type: CHANNEL_TYPES.PRIVATE,
           visibility: CHANNEL_VISIBILITY.PRIVATE,
-          dmParticipants: participantIds,
-          dmKey: null,
-          nameFromMembers: true,
           huddleId: huddle._id,
           members,
           memberCount: members.length,
@@ -340,7 +343,7 @@ export function createHuddleGroupChatService({
             });
           }
         }
-        logger.error('Failed to create huddle group chat', {
+        logger.error('Failed to create huddle private group channel', {
           huddleId: String(huddle._id),
           workspaceId: String(workspaceId),
           error: error.message,
@@ -355,7 +358,6 @@ export function createHuddleGroupChatService({
       ).lean();
 
       if (!linked) {
-        // Another replica linked a group first; clean up our unreferenced channel if different.
         const currentHuddle = await HuddleModel.findById(huddle._id).select('groupChannelId').lean();
         if (currentHuddle?.groupChannelId && String(currentHuddle.groupChannelId) !== String(createdGroup._id)) {
           await ChannelModel.deleteOne({ _id: createdGroup._id }).catch(() => {});

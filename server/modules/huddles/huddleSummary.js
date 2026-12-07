@@ -83,5 +83,32 @@ export async function completeHuddle(huddle,{messages,users,huddles,channels,pub
   await huddles.updateOne({_id:huddle._id,status:'active'},{$set:{status:'ended',endedAt:completion},$unset:{presenceCheckpoint:1}});
   // Update existing call card in place; clients missing the initial card will insert on message:update.
   publish(String(huddle.channelId),'message:update',{message:serialize(message)},String(huddle.workspaceId));
+  // If a group chat was created for this huddle, also post the summary + notes there.
+  if(huddle.groupChannelId && String(huddle.groupChannelId)!==String(huddle.channelId)) {
+    const groupSummary=await messages.create({
+      workspaceId:huddle.workspaceId,
+      channelId:huddle.groupChannelId,
+      authorId:huddle.startedBy,
+      senderSnapshot:{name:author?.name || 'Huddle',avatar:author?.avatar || null},
+      contentType:'system',
+      content:`Huddle ended · ${Math.floor(seconds/60)}m ${seconds%60}s · ${huddle.attendees?.length || 0} participants`,
+      huddleMeta:{
+        kind:'summary',
+        huddleId:huddle._id,
+        startedAt,
+        endedAt,
+        callType,
+        notes:huddle.notes || '',
+        attendees:huddle.attendees || [],
+      },
+      createdAt:endedAt,
+      updatedAt:endedAt,
+    }).catch(()=>null);
+    if(groupSummary) {
+      const plain=groupSummary.toObject?groupSummary.toObject():groupSummary;
+      await channels.updateOne({_id:huddle.groupChannelId,workspaceId:huddle.workspaceId,$or:[{lastMessageAt:{$lte:completion}},{lastMessageAt:null}]},{$set:{lastMessagePreview:'Huddle ended',lastMessageAt:completion}});
+      publish(String(huddle.groupChannelId),'message:create',{message:serialize(plain)},String(huddle.workspaceId));
+    }
+  }
   return message;
 }

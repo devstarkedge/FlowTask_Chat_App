@@ -1,5 +1,4 @@
 import { messageTimeline, supportsProjectActivity } from "../../../../shared/projectActivity.js";
-import HuddlePanel from '../huddles/HuddlePanel';
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import { useChannelStore } from "../../stores/channelStore";
@@ -382,7 +381,7 @@ export default function ChatPanel({
         onRemoveCanvasTabById={handleRemoveCanvasTabById}
       />
 
-      <HuddlePanel channelId={channelId} />
+      {/* Active call indicator is rendered inside MessageList as a call card */}
 
       {/* ── Tab Content ── */}
       {String(visibleTab).startsWith("canvas:") ? (

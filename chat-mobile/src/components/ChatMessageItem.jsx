@@ -65,7 +65,20 @@ const ChatMessageItem = memo(({
     item.authorId === 'SYSTEM_BOT' || item.authorId?._id === 'SYSTEM_BOT'
   );
 
-  if(item.huddleMeta)return <HuddleMessage message={item} colors={colors}/>;
+  if (item.huddleMeta) {
+    const showDateSep = !prevItem || !isSameDay(item.createdAt, prevItem.createdAt);
+    return (
+      <RNView>
+        {showDateSep && renderDateSeparator?.(item.createdAt)}
+        <HuddleMessage
+          message={item}
+          colors={colors}
+          channelId={channelId || item.channelId?._id || item.channelId}
+          channelName={channelName}
+        />
+      </RNView>
+    );
+  }
 
   if (item.reportingMeta) {
     const showDateSep = !prevItem || !isSameDay(item.createdAt, prevItem.createdAt);

@@ -28,7 +28,7 @@ function signalPeers(state,context,input,time) {
   return {sender,target};
 }
 
-export function createHuddleEngine({authorize,repository,presence,publish,notify=async()=>({sent:0}),mediaCapacity=()=>2,connectedParticipants=async()=>new Set(),hasBoundSession=async()=>false,now=Date.now}) {
+export function createHuddleEngine({authorize,repository,presence,publish,notify=async()=>({sent:0}),onAudioReady=async()=>null,mediaCapacity=()=>2,connectedParticipants=async()=>new Set(),hasBoundSession=async()=>false,now=Date.now}) {
   async function run(context,channelId,action,input={}) {
     if(!/^[a-f\d]{24}$/i.test(channelId || '')) throw new ValidationError('Invalid channel ID');
     if(action!=='sweep') await authorize(context,channelId);
@@ -58,6 +58,7 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
       let changed=Boolean(cached?.huddle && String(cached.huddle._id)!==String(active?._id));
       let route;
       let invite=false;
+      let inviteOptions=null;
       // Rebuild only a previously registered identity on its same authenticated
       // live socket, with the exact resume secret. Never reopen ended meetings.
       if(action==='resume' && state.huddle && verifiesSessionProof(context,channelId,state.huddle._id,input)){
@@ -111,7 +112,7 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
         else {await repository.end(state.huddle._id); state.huddle=null; changed=true;endingReason='EMPTY_ROOM_TIMEOUT';}
       }
       if(action==='start' && !state.huddle) {
-        state.huddle=await repository.start(context,channelId);
+        state.huddle=await repository.start(context,channelId,input);
         // An ended room can retain its presence snapshot. Invitation flags
         // belong to the new meeting, not to the channel's previous call.
         state.announced=false;state.lastInviteAt=null;
@@ -157,8 +158,14 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
         if(!state.huddle || !sender || sender.connection!=='connected') throw membershipError(new ForbiddenError('Join this huddle before using audio'),state,context,cached);
         if(action==='invite') {
           if(!sender.audioReady)throw new ForbiddenError('Enable audio before inviting participants');
-          if(state.lastInviteAt!=null && now()-state.lastInviteAt<15000)throw new ValidationError('Please wait before inviting again');
-          state.lastInviteAt=now();invite=true;
+          const targets=Array.isArray(input.targetUserIds)?input.targetUserIds:input.targetUserId?[input.targetUserId]:null;
+          if(targets && targets.length) {
+            inviteOptions={targetUserIds:targets};
+            invite=true;
+          } else {
+            if(state.lastInviteAt!=null && now()-state.lastInviteAt<15000)throw new ValidationError('Please wait before inviting again');
+            state.lastInviteAt=now();invite=true;
+          }
         } else if(action==='hand') {
           if(typeof input.raised!=='boolean')throw new ValidationError('Invalid hand state');
           sender.handRaised=input.raised;changed=true;
@@ -231,12 +238,17 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
       await save(state);
       const result=publicState(state);
       if(changed) publish(context.workspaceId,channelId,publicationState());
-      return {...result,inviteRequested:invite,...(input.session?{session:input.session}: {}),...(route?{route}: {})};
+      return {...result,inviteRequested:invite,inviteOptions,...(input.session?{session:input.session}: {}),...(route?{route}: {})};
     });
     // Recipient queries/delivery must not hold the distributed presence lock.
-    const {inviteRequested,...result}=completed;
-    const invitation=inviteRequested?await notify(context,channelId,result):undefined;
-    return {...result,...(invitation?{invitation}:{})};
+    const {inviteRequested,inviteOptions,...result}=completed;
+    const invitation=inviteRequested?await notify(context,channelId,result,inviteOptions || undefined):undefined;
+    let groupChatResult=null;
+    if(action==='audio-ready' && result.huddle) {
+      groupChatResult=await onAudioReady(context,channelId,result);
+    }
+    const groupChannelId=groupChatResult?.groupChannel?._id?String(groupChatResult.groupChannel._id):undefined;
+    return {...result,...(invitation?{invitation}:{}),...(groupChannelId?{huddle:{...result.huddle,groupChannelId}}:{})};
   }
   return {run,screenSnapshot:(context,channelId)=>{
     if(!/^[a-f\d]{24}$/i.test(channelId || ''))throw new ValidationError('Invalid channel ID');

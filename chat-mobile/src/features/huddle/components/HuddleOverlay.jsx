@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
   AppState,
+  Image,
   Modal,
   View,
   Text,
@@ -12,6 +13,7 @@ import {
   Share,
   findNodeHandle,
   Animated,
+  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
@@ -45,7 +47,12 @@ import {
   Phone,
 } from 'lucide-react-native';
 
-import { huddlePeople, getParticipantInitials } from '../utils/huddlePeople';
+import {
+  huddlePeople,
+  getParticipantInitials,
+  isHuddleHostParticipant,
+  computeParticipantGridLayout,
+} from '../utils/huddlePeople';
 import { useHuddleStore } from '../../../stores/huddleStore';
 import { useHuddleAudioStore } from '../../../stores/huddleAudioStore';
 import { useHuddleUiStore } from '../../../stores/huddleUiStore';
@@ -72,6 +79,8 @@ import * as Clipboard from 'expo-clipboard';
 import Toast from 'react-native-toast-message';
 import ENV from '../../../config/environment';
 import HuddleReactions from './HuddleReactions';
+import KeyboardAwareContainer from '../../../components/common/KeyboardAwareContainer';
+import useKeyboardBottomInset from '../../../hooks/useKeyboardBottomInset';
 
 const ringtone = require('../../../../assets/sounds/huddle_incoming.wav');
 
@@ -87,17 +96,17 @@ function getAvatarBg(name) {
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
-function Video({ stream, self = false, mirror, zOrder = 0, objectFit = 'cover', style }) {
+function Video({ stream, self = false, mirror, zOrder = 1, objectFit = 'cover', style }) {
   const RTCView = getNativeVideoView();
   const shouldMirror = typeof mirror === 'boolean' ? mirror : self;
   return stream && RTCView ? (
     <RTCView
-      key={stream.id || stream.toURL()}
+      key={`${stream.id || stream.toURL()}-${self ? 'self' : 'remote'}`}
       streamURL={stream.toURL()}
       objectFit={objectFit}
       mirror={shouldMirror}
       zOrder={zOrder}
-      style={style || { flex: 1 }}
+      style={style || { width: '100%', height: '100%' }}
     />
   ) : null;
 }
@@ -112,7 +121,7 @@ function BroadcastPicker() {
   ) : null;
 }
 
-function SharedNotesModal({ session, state, visible, onClose }) {
+export function SharedNotesModal({ session, state, visible, onClose }) {
   const [notes, setNotes] = useState({ value: state?.huddle?.notes || '', ready: false });
   const [error, setError] = useState('');
   const [client, setClient] = useState(null);
@@ -120,6 +129,7 @@ function SharedNotesModal({ session, state, visible, onClose }) {
   const focused = useRef(false);
   const [restoredSelection, setRestoredSelection] = useState(undefined);
   const insets = useSafeAreaInsets();
+  const { keyboardVisible } = useKeyboardBottomInset();
 
   useEffect(() => {
     if (!visible) return;
@@ -161,71 +171,94 @@ function SharedNotesModal({ session, state, visible, onClose }) {
     .map(p => p.name);
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
-        <View style={[styles.notesContainer, { paddingBottom: Math.max(insets.bottom, 20) + 10 }]}>
-          <View style={styles.notesHeader}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <FileText size={20} color="#818CF8" />
-              <Text style={styles.notesTitle}>Meeting Notes</Text>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      statusBarTranslucent={Platform.OS === 'android'}
+      navigationBarTranslucent={true}
+      onRequestClose={onClose}
+    >
+      <KeyboardAwareContainer
+        bottomSafeContext={true}
+        style={styles.notesKeyboardContainer}
+      >
+        <View style={styles.notesBackdrop}>
+          <View
+            style={[
+              styles.notesContainer,
+              {
+                maxHeight: keyboardVisible ? '94%' : '80%',
+                paddingBottom: keyboardVisible
+                  ? Math.max(insets.bottom, 16)
+                  : Math.max(insets.bottom, 20) + 10,
+              },
+            ]}
+          >
+            <View style={styles.notesHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <FileText size={20} color="#818CF8" />
+                <Text style={styles.notesTitle}>Meeting Notes</Text>
+              </View>
+              <Pressable onPress={onClose} style={styles.iconCircleButtonSmall}>
+                <X size={18} color="#94A3B8" />
+              </Pressable>
             </View>
-            <Pressable onPress={onClose} style={styles.iconCircleButtonSmall}>
-              <X size={18} color="#94A3B8" />
-            </Pressable>
-          </View>
-          <Text style={styles.notesSubtitle}>
-            {typing.length ? `${typing.join(', ')} typing…` : 'Edits sync live for everyone in this call'}
-          </Text>
-          <TextInput
-            accessibilityLabel="Meeting notes"
-            multiline
-            placeholder="Write meeting notes, action items, or decisions here..."
-            placeholderTextColor="#64748B"
-            editable={notes.ready}
-            value={notes.value}
-            selection={restoredSelection}
-            onSelectionChange={event => {
-              caret.current = event.nativeEvent.selection;
-            }}
-            onFocus={() => {
-              focused.current = true;
-            }}
-            onChangeText={text => {
-              setRestoredSelection(undefined);
-              client?.edit(text);
-            }}
-            onBlur={() => {
-              focused.current = false;
-              client?.stopTyping();
-            }}
-            maxLength={10000}
-            style={styles.notesInput}
-          />
-          {Boolean(error || notes.error || notes.pending) && (
-            <Text style={styles.notesStatus}>{error || notes.error || (notes.pending ? 'Syncing…' : '')}</Text>
-          )}
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-            <Pressable
-              disabled={!notes.ready}
-              onPress={() =>
-                client
-                  ?.save()
-                  .then(() => {
-                    setError('Saved to chat');
-                    Toast.show({ type: 'success', text1: 'Notes saved to chat' });
-                  })
-                  .catch(e => setError(e.message))
-              }
-              style={[styles.primaryButton, { flex: 1 }, !notes.ready && { opacity: 0.5 }]}
-            >
-              <Text style={styles.primaryButtonText}>Save to channel chat</Text>
-            </Pressable>
-            <Pressable onPress={onClose} style={[styles.secondaryButton, { paddingHorizontal: 20 }]}>
-              <Text style={styles.secondaryButtonText}>Done</Text>
-            </Pressable>
+            <Text style={styles.notesSubtitle}>
+              {typing.length ? `${typing.join(', ')} typing…` : 'Edits sync live for everyone in this call'}
+            </Text>
+            <TextInput
+              accessibilityLabel="Meeting notes"
+              multiline
+              scrollEnabled
+              placeholder="Write meeting notes, action items, or decisions here..."
+              placeholderTextColor="#64748B"
+              editable={notes.ready}
+              value={notes.value}
+              selection={restoredSelection}
+              onSelectionChange={event => {
+                caret.current = event.nativeEvent.selection;
+              }}
+              onFocus={() => {
+                focused.current = true;
+              }}
+              onChangeText={text => {
+                setRestoredSelection(undefined);
+                client?.edit(text);
+              }}
+              onBlur={() => {
+                focused.current = false;
+                client?.stopTyping();
+              }}
+              maxLength={10000}
+              style={[styles.notesInput, { minHeight: keyboardVisible ? 68 : 140 }]}
+            />
+            {Boolean(error || notes.error || notes.pending) && (
+              <Text style={styles.notesStatus}>{error || notes.error || (notes.pending ? 'Syncing…' : '')}</Text>
+            )}
+            <View style={styles.notesActionsRow}>
+              <Pressable
+                disabled={!notes.ready}
+                onPress={() =>
+                  client
+                    ?.save()
+                    .then(() => {
+                      setError('Saved to chat');
+                      Toast.show({ type: 'success', text1: 'Notes saved to chat' });
+                    })
+                    .catch(e => setError(e.message))
+                }
+                style={[styles.primaryButton, { flex: 1 }, !notes.ready && { opacity: 0.5 }]}
+              >
+                <Text style={styles.primaryButtonText}>Save to channel chat</Text>
+              </Pressable>
+              <Pressable onPress={onClose} style={[styles.secondaryButton, { paddingHorizontal: 20 }]}>
+                <Text style={styles.secondaryButtonText}>Done</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
-      </View>
+      </KeyboardAwareContainer>
     </Modal>
   );
 }
@@ -248,7 +281,7 @@ function MoreActionsSheet({
   const insets = useSafeAreaInsets();
   if (!visible) return null;
 
-  const isHost = String(state?.huddle?.startedBy) === String(user?._id);
+  const isHost = isHuddleHostParticipant({ userId: user?._id }, state?.huddle);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -438,6 +471,8 @@ export default function HuddleOverlay() {
   const [screenFullscreen, setScreenFullscreen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [showReactionsBar, setShowReactionsBar] = useState(true);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  const [failedAvatars, setFailedAvatars] = useState({});
 
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -487,10 +522,30 @@ export default function HuddleOverlay() {
 
   const joined = Boolean(session && session.channelId === panel?.channelId);
   const own = state?.participants?.find(p => p.id === session?.id);
-  const people = huddlePeople(state?.participants, session?.id);
-  const remotePeople = people.filter(p => p.id !== session?.id);
-  const hasLocalCamera = Boolean(joined && audio.localCameraStream);
-  const showSelfPip = Boolean(hasLocalCamera && (remotePeople.length > 0 || screen));
+  const people = useMemo(
+    () => huddlePeople(state?.participants, session?.id),
+    [state?.participants, session?.id]
+  );
+  const displayPeople = useMemo(() => {
+    if (!joined) return people;
+    if (people.length > 0) return people;
+    return [
+      {
+        id: session?.id || 'self',
+        userId: user?._id ? String(user._id) : undefined,
+        name: user?.name || 'You',
+        avatar: user?.avatar || null,
+        muted: audio.muted,
+      },
+    ];
+  }, [joined, people, session?.id, user?._id, user?.name, user?.avatar, audio.muted]);
+  const headerParticipantCount = joined ? displayPeople.length : people.length;
+  const stageWidth = stageSize.width > 0 ? stageSize.width : Math.max(width - 32, 280);
+  const stageHeight = stageSize.height > 0 ? stageSize.height : Math.max(height - 240, 320);
+  const gridLayout = useMemo(
+    () => computeParticipantGridLayout(displayPeople.length, stageWidth, stageHeight),
+    [displayPeople.length, stageWidth, stageHeight]
+  );
   const screen = audio.localScreenStream || audio.remoteScreenStream;
 
   useEffect(() => {
@@ -535,25 +590,48 @@ export default function HuddleOverlay() {
         <View style={styles.floatingPulseDot} />
         <Headphones size={17} color="#A78BFA" />
         <Text style={styles.floatingPillText} numberOfLines={1}>
-          {panel?.label || 'Huddle'} · {people.length} in call
+          {panel?.label || 'Huddle'} · {headerParticipantCount} in call
         </Text>
       </Pressable>
     );
   };
 
   // Participant Card Renderer
-  const renderParticipant = (p, cardStyle, isTwoUp = false) => {
+  const renderParticipant = (p, cardStyle, avatarSize = 84) => {
     const isSelf = p.id === session?.id;
-    const camera = isSelf ? audio.localCameraStream : audio.remoteCameraStreams[p.id];
+    const isHost = isHuddleHostParticipant(p, state?.huddle);
+    const rawCamera = isSelf
+      ? audio.localCameraStream
+      : p.cameraOn !== false
+      ? audio.remoteCameraStreams[p.id]
+      : null;
+    const hasLiveVideoTrack = Boolean(
+      rawCamera &&
+        (!rawCamera.getVideoTracks ||
+          rawCamera.getVideoTracks().some(t => t.readyState !== 'ended'))
+    );
+    const camera = hasLiveVideoTrack ? rawCamera : null;
     const isSpeaking = Boolean(audio.speakingSessions?.[p.id]);
     const isMuted = isSelf ? audio.muted : p.muted;
     const initials = getParticipantInitials(p.name);
     const avatarColor = getAvatarBg(p.name);
     const mirrorVideo = isSelf ? audio.cameraFacing !== 'environment' : false;
+    const rawAvatar =
+      p.avatar ||
+      p.avatarUrl ||
+      p.profileImage ||
+      p.profilePicture ||
+      p.image ||
+      (isSelf ? user?.avatar || user?.avatarUrl || user?.profileImage || user?.profilePicture : null);
+    const avatarUri =
+      typeof rawAvatar === 'string' && rawAvatar.trim() && !failedAvatars[rawAvatar]
+        ? rawAvatar.trim()
+        : null;
 
     return (
       <View
         key={p.id}
+        testID={`huddle-participant-tile-${p.id}`}
         style={[
           styles.participantCard,
           cardStyle,
@@ -563,22 +641,45 @@ export default function HuddleOverlay() {
         {/* Background / Video Feed / Avatar */}
         {camera ? (
           <View style={styles.videoFill}>
-            <Video stream={camera} self={isSelf} mirror={mirrorVideo} zOrder={0} objectFit="cover" />
+            <Video stream={camera} self={isSelf} mirror={mirrorVideo} zOrder={1} objectFit="cover" />
           </View>
         ) : (
           <View style={styles.avatarCenterWrap}>
-            <View
-              style={[
-                styles.largeAvatarCircle,
-                { backgroundColor: avatarColor },
-                isSpeaking && styles.avatarPulseGlow,
-                isTwoUp && { width: 84, height: 84, borderRadius: 42 },
-              ]}
-            >
-              <Text style={[styles.avatarInitials, isTwoUp && { fontSize: 32 }]}>
-                {initials}
-              </Text>
-            </View>
+            {avatarUri ? (
+              <Image
+                testID={`huddle-participant-avatar-${p.id}`}
+                source={{ uri: avatarUri }}
+                onError={() =>
+                  setFailedAvatars(prev => (prev[avatarUri] ? prev : { ...prev, [avatarUri]: true }))
+                }
+                style={[
+                  styles.avatarImage,
+                  {
+                    width: avatarSize,
+                    height: avatarSize,
+                    borderRadius: avatarSize / 2,
+                  },
+                  isSpeaking && styles.avatarPulseGlow,
+                ]}
+              />
+            ) : (
+              <View
+                style={[
+                  styles.largeAvatarCircle,
+                  {
+                    backgroundColor: avatarColor,
+                    width: avatarSize,
+                    height: avatarSize,
+                    borderRadius: avatarSize / 2,
+                  },
+                  isSpeaking && styles.avatarPulseGlow,
+                ]}
+              >
+                <Text style={[styles.avatarInitials, { fontSize: Math.max(20, Math.round(avatarSize * 0.36)) }]}>
+                  {initials}
+                </Text>
+              </View>
+            )}
           </View>
         )}
 
@@ -618,6 +719,11 @@ export default function HuddleOverlay() {
               {p.name || 'Participant'}
               {isSelf ? ' (you)' : ''}
             </Text>
+            {isHost && (
+              <View style={styles.hostBadge} testID={`huddle-host-badge-${p.id}`}>
+                <Text style={styles.hostBadgeText}>Host</Text>
+              </View>
+            )}
             {isMuted ? (
               <View style={styles.mutedBadge}>
                 <MicOff size={13} color="#F87171" />
@@ -693,7 +799,7 @@ export default function HuddleOverlay() {
                       ]}
                     />
                     <Text style={styles.headerSubtitle}>
-                      {people.length} {people.length === 1 ? 'person' : 'people'} · {audio.connection}
+                      {headerParticipantCount} {headerParticipantCount === 1 ? 'person' : 'people'} · {audio.connection}
                     </Text>
                   </View>
                 </View>
@@ -774,7 +880,15 @@ export default function HuddleOverlay() {
               ) : (
                 <>
                   {/* Participant Stage */}
-                  <View style={styles.stageArea}>
+                  <View
+                    style={styles.stageArea}
+                    onLayout={e => {
+                      const { width: w, height: h } = e.nativeEvent.layout;
+                      if (w > 0 && h > 0) {
+                        setStageSize(prev => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+                      }
+                    }}
+                  >
                     {/* Active Shared Screen Hero */}
                     {screen ? (
                       <View style={styles.screenShareStage}>
@@ -786,7 +900,7 @@ export default function HuddleOverlay() {
                             },
                           ]}
                         >
-                          <Video stream={screen} zOrder={0} objectFit="contain" />
+                          <Video stream={screen} zOrder={1} objectFit="contain" />
                           <View style={styles.screenShareBadge}>
                             <Text style={styles.screenShareBadgeText}>
                               {audio.localScreenStream ? 'Your Screen' : 'Shared Screen'}
@@ -800,31 +914,27 @@ export default function HuddleOverlay() {
                           </Pressable>
                         </View>
 
-                        {/* Thumbnails of participants under screen share */}
+                        {/* Thumbnails of all participants under screen share */}
                         <ScrollView
                           horizontal
                           showsHorizontalScrollIndicator={false}
                           contentContainerStyle={styles.screenThumbnailsRow}
                           style={{ flexGrow: 0, marginTop: 10 }}
                         >
-                          {(showSelfPip ? remotePeople : people).map(p =>
-                            renderParticipant(p, { width: 110, height: 110, borderRadius: 14 })
+                          {displayPeople.map(p =>
+                            renderParticipant(p, { width: 110, height: 110, borderRadius: 14 }, 46)
                           )}
                         </ScrollView>
                       </View>
                     ) : (
-                      /* Regular Audio / Video Grid */
+                      /* Regular Audio / Video Grid (always includes all connected participants including local user & host) */
                       <View style={styles.gridContainer}>
-                        {remotePeople.length === 0 ? (
-                          // Solo hero view (caller alone or waiting for remote participant)
+                        {displayPeople.length <= 1 ? (
                           <View style={styles.soloWrap}>
                             {renderParticipant(
-                              people[0] || {
-                                id: session?.id || 'self',
-                                name: user?.name || 'You',
-                                muted: audio.muted,
-                              },
-                              styles.soloCard
+                              displayPeople[0],
+                              [styles.soloCard, { maxHeight: gridLayout.tileHeight }],
+                              gridLayout.avatarSize
                             )}
                             <View style={styles.soloTipPill}>
                               <Users size={15} color="#94A3B8" />
@@ -836,56 +946,30 @@ export default function HuddleOverlay() {
                               </Pressable>
                             </View>
                           </View>
-                        ) : remotePeople.length === 1 ? (
-                          // 1-on-1 call: Remote participant fills stage cleanly; local camera renders as floating PiP
-                          <View style={styles.soloWrap}>
-                            {renderParticipant(remotePeople[0], styles.soloCard)}
-                          </View>
-                        ) : remotePeople.length === 2 ? (
-                          // 2 remote participants: Vertical split; local camera renders as floating PiP when active
-                          <View style={styles.twoUpWrap}>
-                            {remotePeople.map(p => renderParticipant(p, styles.twoUpCard, true))}
-                          </View>
                         ) : (
-                          // 3+ remote participants: Responsive grid
                           <ScrollView
-                            contentContainerStyle={styles.multiGridWrap}
-                            showsVerticalScrollIndicator={false}
+                            style={styles.gridScroll}
+                            scrollEnabled={gridLayout.scrollable}
+                            contentContainerStyle={[
+                              styles.multiGridWrap,
+                              { gap: gridLayout.gap },
+                              !gridLayout.scrollable && styles.multiGridWrapCentered,
+                            ]}
+                            showsVerticalScrollIndicator={gridLayout.scrollable}
                           >
-                            {remotePeople.map(p => renderParticipant(p, styles.multiGridCard))}
+                            {displayPeople.map(p =>
+                              renderParticipant(
+                                p,
+                                {
+                                  width: gridLayout.tileWidth,
+                                  height: gridLayout.tileHeight,
+                                  borderRadius: displayPeople.length <= 2 ? 20 : 18,
+                                },
+                                gridLayout.avatarSize
+                              )
+                            )}
                           </ScrollView>
                         )}
-                      </View>
-                    )}
-
-                    {/* Caller Live Local Camera Preview (floating PiP overlay when video is enabled) */}
-                    {showSelfPip && (
-                      <View
-                        accessibilityLabel="Your camera preview"
-                        style={styles.localPipContainer}
-                      >
-                        <Video
-                          stream={audio.localCameraStream}
-                          self
-                          mirror={audio.cameraFacing !== 'environment'}
-                          zOrder={1}
-                          objectFit="cover"
-                        />
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Switch front or rear camera"
-                          disabled={audio.cameraBusy}
-                          onPress={switchHuddleCamera}
-                          style={styles.localPipSwitchBtn}
-                        >
-                          <SwitchCamera size={14} color="#FFFFFF" />
-                        </Pressable>
-                        <View style={styles.localPipBadgeRow}>
-                          <View style={styles.localPipNamePill}>
-                            <Text style={styles.localPipNameText}>You</Text>
-                            {audio.muted && <MicOff size={10} color="#F87171" />}
-                          </View>
-                        </View>
                       </View>
                     )}
                   </View>
@@ -1253,12 +1337,19 @@ const styles = StyleSheet.create({
   },
 
   // 3+ Multi Grid
+  gridScroll: {
+    flex: 1,
+  },
   multiGridWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
-    justifyContent: 'space-between',
-    paddingBottom: 20,
+    justifyContent: 'center',
+    paddingBottom: 12,
+  },
+  multiGridWrapCentered: {
+    flexGrow: 1,
+    alignContent: 'center',
   },
   multiGridCard: {
     width: '48%',
@@ -1290,6 +1381,10 @@ const styles = StyleSheet.create({
   avatarCenterWrap: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  avatarImage: {
+    resizeMode: 'cover',
+    backgroundColor: '#1E293B',
   },
   largeAvatarCircle: {
     width: 96,
@@ -1362,6 +1457,22 @@ const styles = StyleSheet.create({
     color: '#F8FAFC',
     fontSize: 13,
     fontWeight: '600',
+    flexShrink: 1,
+  },
+  hostBadge: {
+    backgroundColor: 'rgba(129, 140, 248, 0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(165, 180, 252, 0.4)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 8,
+    flexShrink: 0,
+  },
+  hostBadgeText: {
+    color: '#C7D2FE',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   mutedBadge: {
     backgroundColor: 'rgba(239, 68, 68, 0.25)',
@@ -1431,6 +1542,19 @@ const styles = StyleSheet.create({
     color: '#F8FAFC',
     fontSize: 11,
     fontWeight: '600',
+  },
+  localPipHostBadge: {
+    backgroundColor: 'rgba(129, 140, 248, 0.28)',
+    borderWidth: 1,
+    borderColor: 'rgba(165, 180, 252, 0.45)',
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 5,
+  },
+  localPipHostBadgeText: {
+    color: '#C7D2FE',
+    fontSize: 9,
+    fontWeight: '700',
   },
 
   // Screen Share Views
@@ -1751,11 +1875,20 @@ const styles = StyleSheet.create({
   },
 
   // Notes Modal
+  notesKeyboardContainer: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+  },
+  notesBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
   notesContainer: {
     backgroundColor: '#151926',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingTop: 20,
     maxHeight: '80%',
     gap: 12,
   },
@@ -1763,6 +1896,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexShrink: 0,
   },
   notesTitle: {
     color: '#F8FAFC',
@@ -1772,12 +1906,14 @@ const styles = StyleSheet.create({
   notesSubtitle: {
     color: '#94A3B8',
     fontSize: 12,
+    flexShrink: 0,
   },
   notesInput: {
     backgroundColor: '#0F121C',
     color: '#F8FAFC',
     minHeight: 140,
     maxHeight: 240,
+    flexShrink: 1,
     borderWidth: 1,
     borderColor: '#262D42',
     borderRadius: 14,
@@ -1789,6 +1925,13 @@ const styles = StyleSheet.create({
   notesStatus: {
     color: '#A5B4FC',
     fontSize: 12,
+    flexShrink: 0,
+  },
+  notesActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+    flexShrink: 0,
   },
   primaryButton: {
     backgroundColor: '#4F46E5',

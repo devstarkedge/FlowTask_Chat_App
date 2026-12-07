@@ -13,7 +13,7 @@ import {initializeHuddles} from './huddle.initialize.js';
 import logger from '../../utils/logger.js';
 import Message from '../messages/Message.model.js';
 import Channel from '../channels/Channel.model.js';
-import {completeHuddle} from './huddleSummary.js';
+import {completeHuddle,startHuddleMessage} from './huddleSummary.js';
 import {publishHuddleNotes} from './huddleNotes.js';
 import {connectedHuddleParticipants,hasBoundHuddleSession} from './huddleLiveness.js';
 import {messageSocketPayload} from '../../utils/socketPayload.js';
@@ -25,6 +25,7 @@ import {emitHuddleInvitation} from './huddleRecipients.js';
 import {mediaSettings} from './huddleMediaConfig.js';
 import {sendViaExpo,sendToUser} from '../../services/push.service.js';
 import NotificationPreference from '../notifications/NotificationPreference.model.js';
+import huddleGroupChatService from './huddleGroupChat.service.js';
 
 const publishHuddleState=createHuddlePublisher({emitToChannel,getIO});
 const engine=createHuddleEngine({
@@ -32,15 +33,26 @@ const engine=createHuddleEngine({
   connectedParticipants:(workspaceId,huddleId,participants)=>connectedHuddleParticipants(getIO(),workspaceId,huddleId,participants),
   hasBoundSession:(workspaceId,channelId,huddleId)=>hasBoundHuddleSession(getIO(),workspaceId,channelId,huddleId),
   mediaCapacity:()=>mediaSettings().maxPeers,
-  notify:async(context,channelId,state)=>{
+  notify:async(context,channelId,state,options={})=>{
     try {
       const result=await deliverHuddleInvitations(context,channelId,state,{
+        targetUserIds:options?.targetUserIds || null,
         getChannel:(id,workspaceId)=>Channel.findOne({_id:id,workspaceId}).select('name type isArchived dmParticipants').lean(),
         getMembers:(id,workspaceId)=>ChannelMember.find({channelId:id,workspaceId}).select('userId isActive notificationsEnabled').lean(),
         authorize:async(userId,id,workspaceId)=>{
           const membership=await WorkspaceMembership.findOne({userId,workspaceId,isActive:true}).lean();
           if(!membership)throw new ForbiddenError('Workspace membership required');
           await channelService.getChannelById(id,userId,workspaceId,membership);
+        },
+        authorizeTarget:async(userId,id,workspaceId)=>{
+          const target=await ChatUser.findById(userId).select('isActive').lean();
+          if(!target?.isActive)throw new ForbiddenError('User is inactive');
+          const membership=await WorkspaceMembership.findOne({userId,workspaceId,isActive:true}).lean();
+          if(!membership)throw new ForbiddenError('Workspace membership required');
+        },
+        recordPendingInvite:async(huddleId,userId,invitedBy,expiresAt)=>{
+          await Huddle.updateOne({_id:huddleId},{$pull:{pendingInvites:{userId}}});
+          await Huddle.updateOne({_id:huddleId},{$push:{pendingInvites:{userId,invitedBy,expiresAt}}});
         },
         allowsNotification:async(userId,senderId,id)=>{
           if(!await shouldDeliverNotification(userId,senderId))return false;
@@ -70,6 +82,19 @@ const engine=createHuddleEngine({
       return result;
     } catch(error){logger.error('Huddle invitations failed',{channelId,code:error.code || 'HUDDLE_INVITATION',message:error.message});return {sent:0,error:'Invitations could not be delivered. Copy the meeting link or try Invite again.'};}
   },
+  onAudioReady:async(context,channelId,state)=>{
+    try {
+      return await huddleGroupChatService.ensureGroupChatForHuddleJoin({
+        workspaceId:context.workspaceId,
+        channelId,
+        huddleId:state.huddle._id,
+        joiningUserId:context.user._id,
+      });
+    } catch(error) {
+      logger.error('Failed to ensure huddle group chat',{channelId,huddleId:String(state.huddle?._id),error:error.message});
+      return null;
+    }
+  },
   authorize:async(context,channelId)=>{
     await initializeHuddles();
     const user=await ChatUser.findById(context.user?._id).select('_id name avatar isActive').lean();
@@ -78,18 +103,37 @@ const engine=createHuddleEngine({
     const membership=await WorkspaceMembership.findOne({userId:context.user._id,workspaceId:context.workspaceId,isActive:true}).lean();
     if(!membership) throw new ForbiddenError('Workspace membership is required');
     context.membership=membership;
-    const channel=await channelService.getChannelById(channelId,context.user._id,context.workspaceId,membership);
-    if(channel.isArchived) throw new ForbiddenError('Channel is archived');
+    try {
+      const channel=await channelService.getChannelById(channelId,context.user._id,context.workspaceId,membership);
+      if(channel.isArchived) throw new ForbiddenError('Channel is archived');
+    } catch(error) {
+      if(error.statusCode!==403) throw error;
+      const channel=await Channel.findOne({_id:channelId,workspaceId:context.workspaceId}).select('isArchived').lean();
+      if(!channel || channel.isArchived) throw error;
+      const nowDate=new Date();
+      const activeHuddle=await Huddle.findOne({
+        workspaceId:context.workspaceId,
+        channelId,
+        status:'active',
+        $or:[
+          {attendees:context.user._id},
+          {pendingInvites:{$elemMatch:{userId:context.user._id,expiresAt:{$gt:nowDate}}}},
+        ],
+      }).select('_id').lean();
+      if(!activeHuddle) throw error;
+    }
   },
   repository:{
     active:async(workspaceId,channelId)=>{
       const row=await Huddle.findOne({workspaceId,channelId,status:'active'}).lean();
       return row ? JSON.parse(JSON.stringify(row)) : null;
     },
-    start:async(context,channelId)=>{
+    start:async(context,channelId,input={})=>{
+      const callType=input?.callType==='video'?'video':'audio';
       let row;
-      try {row=await Huddle.findOneAndUpdate({workspaceId:context.workspaceId,channelId,status:'active'},{$setOnInsert:{startedBy:context.user._id,startedAt:new Date()}},{upsert:true,returnDocument:'after',setDefaultsOnInsert:true}).lean();}
+      try {row=await Huddle.findOneAndUpdate({workspaceId:context.workspaceId,channelId,status:'active'},{$setOnInsert:{startedBy:context.user._id,startedAt:new Date(),callType}},{upsert:true,returnDocument:'after',setDefaultsOnInsert:true}).lean();}
       catch(error) {if(error.code!==11000) throw error; row=await Huddle.findOne({workspaceId:context.workspaceId,channelId,status:'active'}).lean();}
+      if(row) await startHuddleMessage(row,{messages:Message,users:ChatUser,channels:Channel,publish:emitToChannel,serialize:messageSocketPayload});
       return JSON.parse(JSON.stringify(row));
     },
     attend:(id,userId)=>Huddle.updateOne({_id:id},{$addToSet:{attendees:userId}}),

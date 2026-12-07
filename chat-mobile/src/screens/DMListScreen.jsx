@@ -166,7 +166,7 @@ const DMListScreen = ({ navigation }) => {
   const dmChannels = useMemo(() => {
     // Only show DMs that have at least one message — matches web app behaviour
     let dms = channels.filter(
-      (c) => c.type === "dm" && (isSelfDM(c) || !!(c.lastMessageAt || c.lastMessage?.createdAt))
+      (c) => c.type === "dm" && (isSelfDM(c) || (Array.isArray(c.dmParticipants) && c.dmParticipants.length > 2) || !!(c.lastMessageAt || c.lastMessage?.createdAt))
     );
 
     if (activeFilter === "unreads") {

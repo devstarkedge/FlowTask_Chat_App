@@ -14,6 +14,7 @@ import { conversationPresence } from "../../services/conversationPresence";
 import MessageItem from "./MessageItem";
 import AutoActivityMessage from "./AutoActivityMessage";
 import { getHuddleTimeline } from "../huddles/huddleTimeline";
+import { useHuddleStore } from "../../stores/huddleStore";
 import ForwardMessageModal from "./ForwardMessageModal";
 import { MessageCircle, ChevronDown, Forward, ArrowUp, X } from "lucide-react";
 import { Virtuoso } from "react-virtuoso";
@@ -282,7 +283,18 @@ export default function MessageList({
       !!msg.activityMeta
     );
 
-  const huddleTimeline = useMemo(() => getHuddleTimeline(messages, unreadBoundary), [messages, unreadBoundary]);
+  const activeHuddleState = useHuddleStore((s) => (channelId ? s.byChannel[channelId] : undefined));
+  const connectionStatus = useChatStore((s) => s.connectionStatus);
+  useEffect(() => {
+    if (!isActivityTimeline && channelId && connectionStatus === "connected") {
+      useHuddleStore.getState().load(channelId);
+    }
+  }, [isActivityTimeline, channelId, connectionStatus]);
+
+  const huddleTimeline = useMemo(
+    () => getHuddleTimeline(messages, unreadBoundary, isActivityTimeline ? undefined : activeHuddleState),
+    [messages, unreadBoundary, isActivityTimeline, activeHuddleState]
+  );
   const flattenedItems = useMemo(() => {
     const { messages: huddleMessages, unreadBoundary: markerBoundary } = huddleTimeline;
     const flattened = [];

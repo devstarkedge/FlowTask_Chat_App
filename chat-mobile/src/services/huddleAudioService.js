@@ -63,10 +63,13 @@ async function captureCameraStream(facing='user') {
   try{
     return await getUserMedia({audio:false,video:{...baseVideo,facingMode:facing}});
   }catch(error){
-    if(['OverconstrainedError','ConstraintNotSatisfiedError'].includes(error?.name)){
-      return await getUserMedia({audio:false,video:baseVideo});
+    if(error?.name==='NotAllowedError')throw error;
+    try{
+      return await getUserMedia({audio:false,video:{facingMode:facing}});
+    }catch(fallbackError){
+      if(fallbackError?.name==='NotAllowedError')throw fallbackError;
+      return await getUserMedia({audio:false,video:true});
     }
-    throw error;
   }
 }
 
@@ -212,10 +215,11 @@ export async function toggleHuddleCamera() {
     const state=await audioRequest('camera-state',{channelId:session.channelId,enabled:true});
     if(!currentSession(session,epoch)){releaseStream(stream);return;}
     if(controller.mediaMode==='sfu'){const config=await audioRequest('audio-config',{channelId:session.channelId});if(!currentSession(session,epoch)){releaseStream(stream);return;}await controller.updateConfiguration(config);}
+    const track=stream.getVideoTracks()[0];
+    if(track)track.enabled=true;
     await controller.setCamera(stream);
     if(!currentSession(session,epoch)){releaseStream(stream);return;}
     useHuddleStore.getState().ingest(session.channelId,state.state);
-    const track=stream.getVideoTracks()[0];
     if(track)track.onended=()=>{if(currentSession(session,epoch))toggleHuddleCamera();};
   } catch(error){
     releaseStream(stream);

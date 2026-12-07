@@ -62,9 +62,14 @@ export default function HuddleInvitations() {
     },5000);
     return()=>{live=false;clearTimeout(timer);clearInterval(check);ringtone.current.stop();window.electronAPI?.closeHuddleInvitation?.(active.id);};
   },[active?.id,active?.expiresAt,dismiss]);
+  const decline=useCallback(id=>{
+    const invitation=useHuddleUiStore.getState().invitations.find(item=>item.id===id);
+    dismiss(id);
+    if(invitation?.channelId)sendHuddleRequest('decline-invite',{channelId:invitation.channelId}).catch(()=>{});
+  },[dismiss]);
   useEffect(()=>window.electronAPI?.onHuddleInvitationAction?.(({id,action})=>{
-    if(action==='join')join(id);else if(action==='dismiss')dismiss(id);
-  }),[join,dismiss]);
+    if(action==='join')join(id);else if(action==='dismiss')decline(id);
+  }),[join,decline]);
   useEffect(()=>{
     if(!navigator.serviceWorker)return;
     const received=event=>{if(event.data?.type==='huddle:invitation' && !useHuddleStore.getState().session)useHuddleUiStore.getState().receiveInvitation(event.data.invitation);};
@@ -72,5 +77,5 @@ export default function HuddleInvitations() {
     return()=>navigator.serviceWorker.removeEventListener('message',received);
   },[]);
   if(!active)return null;
-  return <aside className="huddle-invitation" role="dialog" aria-label="Incoming Huddle call" aria-live="polite"><Headphones size={24}/><div><strong>{active.callerName} invited you to a Huddle</strong><p>{active.label || 'Join the conversation'}</p>{error && <p role="alert">{error}</p>}{soundBlocked && <p role="status"><button onClick={()=>ringtone.current.start(active.id).then(()=>setSoundBlocked(false)).catch(()=>{})}>Enable call sound</button></p>}<button onClick={()=>join(active.id)} disabled={Boolean(joining)}>{joining?'Opening…':'Join Huddle'}</button><button onClick={()=>dismiss(active.id)}>Dismiss</button></div><button onClick={()=>dismiss(active.id)} aria-label="Dismiss invitation"><X size={17}/></button></aside>;
+  return <aside className="huddle-invitation" role="dialog" aria-label="Incoming Huddle call" aria-live="polite"><Headphones size={24}/><div><strong>{active.callerName} invited you to a Huddle</strong><p>{active.label || 'Join the conversation'}</p>{error && <p role="alert">{error}</p>}{soundBlocked && <p role="status"><button onClick={()=>ringtone.current.start(active.id).then(()=>setSoundBlocked(false)).catch(()=>{})}>Enable call sound</button></p>}<button onClick={()=>join(active.id)} disabled={Boolean(joining)}>{joining?'Opening…':'Join Huddle'}</button><button onClick={()=>decline(active.id)}>Dismiss</button></div><button onClick={()=>decline(active.id)} aria-label="Dismiss invitation"><X size={17}/></button></aside>;
 }

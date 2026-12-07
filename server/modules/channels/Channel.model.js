@@ -144,6 +144,8 @@ const channelSchema = new Schema(
     // Forwarding groups are private conversations, never admin-discoverable channels.
     recipientOnly: { type: Boolean, default: false },
     nameFromMembers: { type: Boolean, default: false },
+    // Group DM created automatically from a 1-to-1 huddle when a 3rd participant joins.
+    huddleId: { type: Schema.Types.ObjectId, ref: 'Huddle', default: null },
     isArchived: {
       type: Boolean,
       default: false,
@@ -277,6 +279,16 @@ channelSchema.index(
 channelSchema.index({ workspaceId: 1, type: 1, isArchived: 1 });
 // Department-scoped channel lookup
 channelSchema.index({ workspaceId: 1, 'departmentRef.departmentId': 1 }, { sparse: true });
+// Guarantee at most one automatic group chat per huddle within a workspace
+channelSchema.index(
+  { workspaceId: 1, huddleId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      huddleId: { $type: 'objectId' },
+    },
+  },
+);
 
 // ─── Pre-save hooks ──────────────────────────────────────────────────────────
 channelSchema.pre("save", function () {

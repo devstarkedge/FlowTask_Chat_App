@@ -268,7 +268,7 @@ const messageSchema = new Schema({
     default: null,
   },
   huddleMeta: {
-    type: new Schema({kind:{type:String,enum:['notes','summary']},huddleId:Schema.Types.ObjectId,startedAt:Date,endedAt:Date,notes:String,
+    type: new Schema({kind:{type:String,enum:['active','notes','summary']},huddleId:Schema.Types.ObjectId,startedAt:Date,endedAt:Date,callType:{type:String,enum:['audio','video'],default:'audio'},notes:String,
       attendees:[{type:Schema.Types.ObjectId,ref:'ChatUser'}]}, {_id:false}),
     default:null,
   },

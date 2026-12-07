@@ -1,3 +1,4 @@
+import {NativeModules} from 'react-native';
 import {releaseStream} from '../features/huddle/services/releaseStream';
 import {huddleLogger} from '../features/huddle/utils/huddle.logger';
 import {HuddleAudioMixer} from '../features/huddle/services/audioMixer.service';
@@ -70,6 +71,11 @@ export class HuddleAudioController {
       releaseStream(collection.get(peer.id),false);
       collection.set(peer.id,stream);
       this.publishRemote(collection);
+      if(event.track.kind==='video'){
+        event.track.onunmute=()=>{
+          if(this.isCurrent(peer) && collection.get(peer.id)===stream)this.publishRemote(collection);
+        };
+      }
       event.track.onended=()=>{
         if(!this.isCurrent(peer) || collection.get(peer.id)!==stream)return;
         releaseStream(stream,false);
@@ -110,15 +116,32 @@ export class HuddleAudioController {
       if(audioTrack)peer.audioSender=pc.addTrack(audioTrack,this.stream);
       else peer.audioSender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender;
       if(this.muted && peer.audioSender?.track)peer.audioSender.replaceTrack?.(null)?.catch?.(()=>{});
-      peer.cameraTransceiver=pc.addTransceiver('video',{direction:'sendrecv'});
-      if(this.cameraStream)peer.cameraTransceiver.sender.replaceTrack(this.cameraStream.getVideoTracks()[0]).catch(error=>this.fail(peer,error));
-      peer.screenSender=pc.addTransceiver('video',{direction:'sendrecv'}).sender;
-      if(this.screenStream)peer.screenSender.replaceTrack(this.screenStream.getVideoTracks()[0]).then(()=>configureScreenSender(peer.screenSender)).catch(error=>this.fail(peer,error));
+      const cameraTrack=this.cameraStream?.getVideoTracks?.()[0];
+      peer.cameraTransceiver=cameraTrack
+        ?pc.addTransceiver(cameraTrack,{direction:'sendrecv',streams:[this.cameraStream]})
+        :pc.addTransceiver('video',{direction:'sendrecv'});
+      const screenTrack=this.screenStream?.getVideoTracks?.()[0];
+      const screenTransceiver=screenTrack
+        ?pc.addTransceiver(screenTrack,{direction:'sendrecv',streams:[this.screenStream]})
+        :pc.addTransceiver('video',{direction:'sendrecv'});
+      peer.screenSender=screenTransceiver.sender;
+      if(screenTrack)configureScreenSender(peer.screenSender).catch(error=>huddleLogger.debug('SCREEN_QUALITY_UNAVAILABLE',{message:error.message}));
     }
   }
 
   negotiatedVideoSlots(peer) {
     return (peer.pc.getTransceivers?.() || []).filter(item=>item.mid!=null && item.receiver.track.kind==='video');
+  }
+
+  async setTransceiverSendRecv(peer,slot) {
+    if(!slot)return;
+    slot.direction='sendrecv';
+    const senderId=slot?.sender?.id || slot?.sender?._id;
+    const setNative=NativeModules?.WebRTCModule?.transceiverSetDirection;
+    if(typeof setNative==='function' && peer?.pc?._pcId && senderId) {
+      try {await setNative(peer.pc._pcId,senderId,'sendrecv');}
+      catch {/* JS direction setter already updated */}
+    }
   }
 
   async bindAnswerTracks(peer) {
@@ -131,7 +154,10 @@ export class HuddleAudioController {
     peer.audioSender=audio?.sender;peer.cameraTransceiver=camera;peer.screenSender=screen?.sender;
     const outgoingAudio=this.muted?null:(this.audioMixer.track || this.stream?.getAudioTracks()[0] || null);
     const replacements=[[audio,outgoingAudio],[camera,this.cameraStream?.getVideoTracks()[0]],[screen,this.screenStream?.getVideoTracks()[0]]];
-    await Promise.all(replacements.filter(([slot])=>slot).map(([slot,track])=>{slot.direction='sendrecv';return slot.sender.replaceTrack(track || null);}));
+    await Promise.all(replacements.filter(([slot])=>slot).map(async([slot,track])=>{
+      await this.setTransceiverSendRecv(peer,slot);
+      return slot.sender.replaceTrack(track || null);
+    }));
     configureScreenSender(peer.screenSender).catch(error=>huddleLogger.debug('SCREEN_QUALITY_UNAVAILABLE',{message:error.message}));
   }
 
@@ -235,7 +261,20 @@ export class HuddleAudioController {
   async setCamera(stream) {
     const context=this.context;
     const old=this.cameraStream;
-    await Promise.all([...this.peers.values()].filter(peer=>!peer.failed).map(peer=>peer.cameraTransceiver?.sender.replaceTrack(stream?.getVideoTracks()[0] || null)));
+    const videoTrack=stream?.getVideoTracks?.()[0] || null;
+    if(videoTrack)videoTrack.enabled=true;
+    await Promise.all([...this.peers.values()].filter(peer=>!peer.failed).map(async peer=>{
+      const transceiver=peer.cameraTransceiver;
+      if(!transceiver)return;
+      if(videoTrack){
+        await this.setTransceiverSendRecv(peer,transceiver);
+      }
+      await transceiver.sender.replaceTrack(videoTrack);
+      if(videoTrack && ['recvonly','inactive'].includes(transceiver.currentDirection)){
+        if(peer.polite)this.transmit(peer,{restart:true});
+        else peer.pc.onnegotiationneeded?.();
+      }
+    }));
     if(this.context!==context || !context)throw new Error('Media session changed');
     this.cameraStream=stream || null;
     releaseStream(old);

@@ -15,13 +15,19 @@ function leaveRemotely(channelId,epoch,onState,registration) {
   pending.finally(()=>{if(pendingLeaves.get(channelId)===pending)pendingLeaves.delete(channelId);});
   return pending;
 }
+function closeChannelPanel(channelId) {
+  const panel=useHuddleUiStore.getState().panel;
+  if(panel && (!channelId || String(panel.channelId)===String(channelId))) {
+    useHuddleUiStore.getState().closePanel();
+  }
+}
 export const useHuddleStore=create((set,get)=>({
   byChannel:{},session:null,busy:false,operation:null,error:null,errorCode:null,
   ingest:(channelId,state)=>{
     const previous=get().byChannel[channelId];
     if(previous && previous.revision>state.revision)return;
     const ended=get().session?.channelId===channelId && !state.huddle;
-    if(ended){generation++;pendingOperation=null;stopHuddleAudio();}
+    if(ended){generation++;pendingOperation=null;stopHuddleAudio();closeChannelPanel(channelId);}
     const {session:credentials,...snapshot}=state;
     set(current=>({byChannel:{...current.byChannel,[channelId]:snapshot},
       ...(ended?{session:null,busy:false,operation:null}: {})}));
@@ -31,7 +37,7 @@ export const useHuddleStore=create((set,get)=>({
     try {const data=await request('get',{channelId});if(epoch===generation){get().ingest(channelId,data);if(!get().session)set({error:null});}}
     catch(error){if(epoch===generation)set({error:error.message});}
   },
-  act:async(action,channelId)=>{
+  act:async(action,channelId,extra={})=>{
     // Leave cancels capture immediately, including while the permission prompt
     // or lifecycle acknowledgement is pending. Remote cleanup follows admission.
     if(action==='leave' && (get().session?.channelId===channelId || pendingOperation?.channelId===channelId)) {
@@ -39,6 +45,7 @@ export const useHuddleStore=create((set,get)=>({
       generation++;pendingOperation=null;
       const epoch=generation;
       stopHuddleAudio();set({session:null,busy:false,operation:null,error:null,errorCode:null});
+      closeChannelPanel(channelId);
       huddleLogger.debug('LEAVE');
       leaveRemotely(channelId,epoch,data=>{if(!get().session)get().ingest(channelId,data);},registration);
       return;
@@ -63,7 +70,8 @@ export const useHuddleStore=create((set,get)=>({
         get().ingest(channelId,current);
         if(!current.huddle)throw new Error('This Huddle has ended. Start a new Huddle to call again.');
       }
-      operation.registration=request(action,{channelId});
+      const payload={channelId,...(action==='start' && extra?.callType?{callType:extra.callType}:{})};
+      operation.registration=request(action,payload);
       const data=await operation.registration;
       if(epoch!==generation)return;
       get().ingest(channelId,data);
@@ -76,7 +84,7 @@ export const useHuddleStore=create((set,get)=>({
           throw error;
         }
       }
-      if(action==='leave' || action==='end')set({session:null});
+      if(action==='leave' || action==='end'){set({session:null});closeChannelPanel(channelId);}
     } catch(error){
       if(epoch!==generation)return;
       if(action==='join' && error.code==='NOT_FOUND') {
@@ -106,6 +114,7 @@ export const useHuddleStore=create((set,get)=>({
         // Keep the session secret so the next reconnect attempt can resume it.
         const revoked=['FORBIDDEN','NOT_FOUND','UNAUTHORIZED'].includes(error.code);
         set({...(revoked?{session:null}:{}),error:error.message});
+        if(revoked)closeChannelPanel(current.channelId);
       }
       return false;
     }
@@ -119,7 +128,11 @@ export const useHuddleStore=create((set,get)=>({
       return data.participants?.some(p=>p.id===current.id && p.connection==='connected')===true;
     }
     catch(error){
-      if(epoch===generation && get().session?.id===current.id)set({error:error.message,...(['FORBIDDEN','UNAUTHORIZED'].includes(error.code)?{session:null}: {})});
+      const revoked=['FORBIDDEN','UNAUTHORIZED'].includes(error.code);
+      if(epoch===generation && get().session?.id===current.id){
+        set({error:error.message,...(revoked?{session:null}: {})});
+        if(revoked)closeChannelPanel(current.channelId);
+      }
       // Missing heartbeat membership needs a secret-checked resume before we
       // decide that the meeting/session is genuinely gone.
       return error.code==='NOT_FOUND'?false:undefined;
@@ -129,6 +142,7 @@ export const useHuddleStore=create((set,get)=>({
     const current=get().session;if(current?.id!==id)return;
     generation++;pendingOperation=null;stopHuddleAudio();
     set({session:null,busy:false,operation:null,error:'Huddle ended because the connection could not recover within 5 minutes.'});
+    closeChannelPanel(current.channelId);
     leaveRemotely(current.channelId,generation,data=>{if(!get().session)get().ingest(current.channelId,data);});
   },
   reset:()=>{generation++;identityGeneration++;pendingOperation=null;pendingLeaves.clear();stopHuddleAudio();useHuddleUiStore.getState().closePanel();set({byChannel:{},session:null,busy:false,operation:null,error:null,errorCode:null});},

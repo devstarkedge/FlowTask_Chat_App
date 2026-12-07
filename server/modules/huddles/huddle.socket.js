@@ -5,6 +5,7 @@ import {createRtcConfiguration} from './huddleRtcConfig.js';
 import {validateAudioSignal} from './huddleSignaling.js';
 import {mediaSettings,createSfuConfiguration} from './huddleMediaConfig.js';
 import {registerScreenAnnotations} from './huddleScreenAnnotations.js';
+import Huddle from './Huddle.model.js';
 
 function failureDetails(error){
   const details=error.huddleDiagnostic;
@@ -28,7 +29,7 @@ export default function registerHuddleSocket(io,socket,huddleService=service) {
         if(++operations>120) throw new Error('Too many huddle requests. Try again shortly.');
         if(!payload || typeof payload!=='object') throw new Error('Invalid huddle request');
         const channelId=payload.channelId;
-        const result=await runSocketHuddle(socket,channelId,action,{sessionId:payload.sessionId,secret:payload.secret},huddleService);
+        const result=await runSocketHuddle(socket,channelId,action,{sessionId:payload.sessionId,secret:payload.secret,callType:payload.callType},huddleService);
         ack({success:true,data:result});
       } catch(error) {
         const terminal=['FORBIDDEN','UNAUTHORIZED'].includes(error.code) || (error.code==='NOT_FOUND' && !['heartbeat','get'].includes(action));
@@ -62,7 +63,7 @@ export default function registerHuddleSocket(io,socket,huddleService=service) {
           });
           ack({success:true,data:{state,...config,...media}});
         } else if(['invite','hand','reaction','notes','notes-sync','notes-edit','notes-typing','notes-save','screen-state','camera-state'].includes(action)) {
-          const state=await huddleService.run(context(),payload.channelId,action,{raised:payload.raised,emoji:payload.emoji,text:payload.text,version:payload.version,sharing:payload.sharing,enabled:payload.enabled,update:payload.update,typing:payload.typing,screenShare:payload.screenShare,previousShareId:payload.previousShareId,shareId:payload.shareId});
+          const state=await huddleService.run(context(),payload.channelId,action,{raised:payload.raised,emoji:payload.emoji,text:payload.text,version:payload.version,sharing:payload.sharing,enabled:payload.enabled,update:payload.update,typing:payload.typing,screenShare:payload.screenShare,previousShareId:payload.previousShareId,shareId:payload.shareId,targetUserIds:payload.targetUserIds,targetUserId:payload.targetUserId});
           const {invitation,...snapshot}=state;
           ack({success:true,data:{state:snapshot,...(invitation?{invitation}:{})}});
         } else if(action==='audio-state') {
@@ -85,6 +86,19 @@ export default function registerHuddleSocket(io,socket,huddleService=service) {
       }
     });
   }
+  socket.on('huddle:decline-invite',async(payload={},ack)=>{
+    try {
+      if(payload?.channelId && socket.workspaceId && socket.chatUser?._id) {
+        await Huddle.updateOne(
+          {workspaceId:socket.workspaceId,channelId:payload.channelId,status:'active'},
+          {$pull:{pendingInvites:{userId:socket.chatUser._id}}},
+        );
+      }
+      if(typeof ack==='function') ack({success:true});
+    } catch(error) {
+      if(typeof ack==='function') ack({success:false,error:{message:error.message}});
+    }
+  });
   socket.on('disconnect',()=>{
     const current=socket.data.huddle;
     if(!current) return;

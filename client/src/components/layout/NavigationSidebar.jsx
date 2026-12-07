@@ -240,10 +240,12 @@ export default function NavigationSidebar({
         return false;
       }
       
-      // Hide premature DMs from the recipient until the first message is sent
+      // Hide premature 1-to-1 DMs from the recipient until the first message is sent,
+      // but always show multi-participant group DMs to all members.
       const isCreator = c.createdBy && c.createdBy.toString() === currentChatId;
       const hasMessages = !!c.lastMessageAt;
-      return hasMessages || isCreator;
+      const isGroupDM = Array.isArray(c.dmParticipants) && c.dmParticipants.length > 2;
+      return hasMessages || isCreator || isGroupDM;
     });
 
     const aiDMs = channels.filter(
@@ -268,10 +270,12 @@ export default function NavigationSidebar({
           ? c.dmParticipants.map((p) => p?.toString?.() || String(p))
           : [];
 
-        const recipientId =
-          c.dmRecipientId ||
-          participants.find((p) => p && !selfIds.has(p)) ||
-          null;
+        const isGroupDM = participants.length > 2 || c.isGroupDM;
+        const recipientId = isGroupDM
+          ? null
+          : c.dmRecipientId ||
+            participants.find((p) => p && !selfIds.has(p)) ||
+            null;
 
         let displayName = c.name;
         if (!c.dmRecipientId && c.dmParticipantNames && Array.isArray(c.dmParticipantNames)) {

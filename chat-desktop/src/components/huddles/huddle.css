@@ -44,3 +44,14 @@
 .is-live .huddle-preview-card{padding:12px;gap:12px}.is-live .huddle-participant-tile{height:clamp(160px,24vh,260px);min-height:160px}.is-live .huddle-window-footer{min-height:72px;padding:12px;box-sizing:border-box}.is-live .huddle-notes{bottom:104px}
 .is-sharing .huddle-participant-tile{height:80px;min-height:80px}.is-sharing .huddle-avatar-letter{width:45px;height:45px;font-size:24px;border-radius:14px}.is-sharing .huddle-preview-icons{display:none}.is-sharing .huddle-participant-name{top:4px;left:4px;padding:3px 5px}.is-sharing .huddle-screen-stage video{max-height:30vh}.is-sharing .huddle-preview-card{padding:4px;gap:8px}.is-sharing h2{padding:6px}.is-sharing .huddle-call-status{padding:8px 6px}
 .huddle-invitation{position:fixed;right:24px;top:70px;z-index:500;display:flex;gap:14px;max-width:380px;padding:20px;border:1px solid #c3abc2;background:#fff7fc;color:#30172a;border-radius:12px;box-shadow:0 12px 40px #0003}.huddle-invitation p{font-size:13px;margin:8px 0}.huddle-invitation button,.huddle-meeting-link button{border:1px solid #b18ba4;border-radius:7px;padding:7px 11px;background:#fff5fa;color:#612c4d;cursor:pointer;margin-right:7px}.huddle-invitation div>button:first-of-type{background:#8e3162;color:white}.huddle-invitation>button{align-self:flex-start;margin:0;padding:4px;display:grid}.huddle-invitation button:disabled,.huddle-meeting-link button:disabled{opacity:.6;cursor:not-allowed}.huddle-meeting-link{padding:8px 0;text-align:center}.huddle-meeting-link button{display:inline-flex;gap:6px;align-items:center;font-size:12px}.huddle-meeting-link p{font-size:12px}
+.huddle-call-card{margin:10px 20px;padding:14px 16px;border:1px solid var(--border-primary,#ddd);border-radius:12px;background:var(--bg-secondary,#f8fafc);color:var(--text-primary,#111827);max-width:360px}
+.huddle-call-card.is-ongoing{border-color:#10b981}
+.huddle-call-card-header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.huddle-call-card-status{display:flex;align-items:center;gap:8px}
+.huddle-call-live-dot{width:8px;height:8px;border-radius:50%;background:#10b981;flex-shrink:0}
+.huddle-call-type-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;color:#059669;background:rgba(16,185,129,0.12)}
+.huddle-call-type-badge.is-ended{color:var(--text-secondary,#6b7280);background:transparent;border:1px solid var(--border-primary,#ddd)}
+.huddle-call-card-meta{display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:13px;color:var(--text-secondary,#6b7280)}
+.huddle-call-join-btn{margin-top:12px;width:100%;padding:8px 14px;border:0;border-radius:8px;background:#10b981;color:#fff;font-size:13px;font-weight:700;cursor:pointer}
+.huddle-call-join-btn:hover:not(:disabled){background:#059669}
+.huddle-call-join-btn:disabled{opacity:.6;cursor:not-allowed}

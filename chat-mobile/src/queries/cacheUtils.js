@@ -397,7 +397,10 @@ export const addMessageToCache = (channelId, message) => {
     reconcileMessageInCache(channelId, String(alias), message);
     return;
   }
-  if (cachedItems.some(item => String(item._id) === String(message._id))) return;
+  if (cachedItems.some(item => String(item._id) === String(message._id))) {
+    if (message?.huddleMeta) updateMessageInCache(cid, message);
+    return;
+  }
 
   const newPages = [...oldData.pages];
   if (newPages.length > 0) {
@@ -424,12 +427,25 @@ export const updateMessageInCache = (channelId, message) => {
   if (!cid) return;
   const queryKey = queryKeys.messages(cid);
   const oldData = queryClient.getQueryData(queryKey);
-  if (!oldData || !oldData.pages) return;
+  if (!oldData || !oldData.pages) {
+    if (message?.huddleMeta) addMessageToCache(cid, message);
+    return;
+  }
 
+  let found = false;
+  const targetId = String(message._id);
   const newPages = oldData.pages.map(page => ({
     ...page,
-    items: page.items.map(m => m._id === message._id ? { ...m, ...message } : m)
+    items: page.items.map(m => {
+      if (String(m._id) !== targetId) return m;
+      found = true;
+      return { ...m, ...message };
+    })
   }));
+  if (!found && message?.huddleMeta) {
+    addMessageToCache(cid, message);
+    return;
+  }
   queryClient.setQueryData(queryKey, { ...oldData, pages: newPages });
 };
 

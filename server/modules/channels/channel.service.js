@@ -1329,6 +1329,10 @@ class ChannelService {
       // Self-DM: single participant
       if (participants.length === 1 && participants[0] === currentId) {
         recipientIds.add(currentId);
+      } else if (participants.length > 2) {
+        for (const p of participants) {
+          if (p) recipientIds.add(p);
+        }
       } else {
         // Regular DM: find the other user
         const recipientId = participants.find((p) => p && p !== currentId);
@@ -1363,6 +1367,34 @@ class ChannelService {
         };
       }
       
+      // Group DM (3+ participants)
+      if (participants.length > 2) {
+        const allParticipants = participants
+          .map((p) => byId.get(p))
+          .filter(Boolean);
+        const otherParticipants = participants
+          .filter((p) => p && p !== currentId)
+          .map((p) => byId.get(p))
+          .filter(Boolean);
+        const raw = channel.toObject ? channel.toObject() : channel;
+        return {
+          ...raw,
+          dmRecipientId: null,
+          isSelfDM: false,
+          isGroupDM: true,
+          dmParticipantNames: allParticipants.map((u) => u.name),
+          participants: allParticipants.map((u) => ({
+            _id: String(u._id),
+            name: u.name,
+            avatar: u.avatar || null,
+            email: u.email,
+            flowTaskUserId: u.flowTaskUserId,
+          })),
+          name: otherParticipants.map((u) => u.name).join(', ').slice(0, 80) || raw.name || 'Group DM',
+          avatar: null,
+        };
+      }
+
       // Regular DM
       const recipientId = participants.find((p) => p && p !== currentId) || null;
       const recipient = recipientId ? byId.get(recipientId) : null;

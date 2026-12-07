@@ -144,7 +144,11 @@ const ChatScreen = ({ route, navigation }) => {
   // pages[0] = latest messages (oldest-to-newest within page).
   // pages[N] are older pages. Reversing the pages array before flattening
   // yields a consistent oldest-to-newest chronological order across all pages.
-  const messages = useMemo(() => getHuddleTimeline(messagesFromPages(messagesData?.pages)).messages, [messagesData?.pages]);
+  const activeHuddleState = useHuddleStore((s) => s.byChannel[channelId]);
+  const messages = useMemo(
+    () => getHuddleTimeline(messagesFromPages(messagesData?.pages), undefined, activeHuddleState).messages,
+    [messagesData?.pages, activeHuddleState]
+  );
   const { mutateAsync: sendMessage } = useSendMessage();
   const { mutateAsync: editMessage } = useEditMessage();
   const { mutateAsync: deleteMessage } = useDeleteMessage();
@@ -395,7 +399,13 @@ const ChatScreen = ({ route, navigation }) => {
 
   const readReceipts = useReceiptsStore((s) => s.readReceipts);
   const addReadReceipt = useReceiptsStore((s) => s.addReadReceipt);
-  const isHuddleActive = useHuddleStore((s) => Boolean(s.byChannel[channelId]?.huddle));
+  const isHuddleActive = Boolean(activeHuddleState?.huddle);
+  const connectionStatus = useChatStore((s) => s.connectionStatus);
+  useEffect(() => {
+    if (channelId && connectionStatus === 'connected') {
+      useHuddleStore.getState().load(channelId);
+    }
+  }, [channelId, connectionStatus]);
   const [activeTab, setActiveTab] = useState(activityOnly || initialTab === 'activity' ? 'activity' : 'messages');
 
   useEffect(() => {

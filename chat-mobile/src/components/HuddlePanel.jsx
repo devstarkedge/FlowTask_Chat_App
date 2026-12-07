@@ -3,7 +3,10 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Headphones, Copy } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import Toast from 'react-native-toast-message';
-import { huddlePeople } from '../features/huddle/utils/huddlePeople';
+import {
+  formatHuddleParticipantsText,
+  isHuddleHostParticipant,
+} from '../features/huddle/utils/huddlePeople';
 import { useHuddleStore } from '../stores/huddleStore';
 import { useChatStore } from '../stores/chatStore';
 import { useThemeStore } from '../stores/themeStore';
@@ -32,10 +35,9 @@ export default function HuddlePanel({ channelId, variant = 'banner' }) {
   const isHuddleActive = Boolean(state?.huddle);
   const canOpen = !busy && status === 'connected';
   const participantsText = isHuddleActive
-    ? huddlePeople(state.participants, session?.id).map((p) => p.name).join(', ') ||
-      'Waiting for participants'
+    ? formatHuddleParticipantsText(state.participants, session?.id, state?.huddle)
     : '';
-  const showEndHuddle = joined && String(state?.huddle?.startedBy) === String(user?._id);
+  const showEndHuddle = joined && isHuddleHostParticipant({ userId: user?._id }, state?.huddle);
   const showLeaveOther = Boolean(session && !joined);
 
   const handleOpenPanel = () => {
@@ -201,12 +203,11 @@ export default function HuddlePanel({ channelId, variant = 'banner' }) {
 
       {isHuddleActive && (
         <Text style={[styles.participantsText, { color: colors.textSecondary }]}>
-          {huddlePeople(state.participants, session?.id).map((p) => p.name).join(', ') ||
-            'Waiting for participants'}
+          {participantsText}
         </Text>
       )}
 
-      {joined && String(state?.huddle?.startedBy) === String(user?._id) && (
+      {showEndHuddle && (
         <TouchableOpacity
           disabled={busy}
           onPress={() => act('end', channelId)}

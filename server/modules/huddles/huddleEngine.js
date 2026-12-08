@@ -220,7 +220,8 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
         // They must not depend on a separate UI interval winning a Redis lock.
         sender.expiresAt=now()+LEASE;
       } else if(action==='leave' || action==='heartbeat' || action==='disconnect') {
-        const participant=state.participants.find(p=>p.socketId===context.socketId);
+        const participant=state.participants.find(p=>p.socketId===context.socketId)
+          || (action==='leave' && input.sessionId?state.participants.find(p=>p.id===input.sessionId && p.userId===String(context.user._id)):null);
         if(participant) {
           if(action==='leave') {state.participants=state.participants.filter(p=>p!==participant); changed=true;}
           else {

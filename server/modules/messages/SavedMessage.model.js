@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { decryptMessageData } from '../../services/encryption/messageEncryption.service.js';
 
 const { Schema, model } = mongoose;
 
@@ -193,8 +194,16 @@ savedMessageSchema.statics.getUserSaved = async function (userId, workspaceId, {
     .populate('channelId', 'name type')
     .lean();
 
-  // Hide bookmarks left by older deletions while preserving standalone reminders.
-  return saved.filter(item => item.type === 'standalone' || item.messageId);
+  // Hide bookmarks left by older deletions while preserving standalone reminders,
+  // and decrypt populated message payloads using the workspace encryption key.
+  return saved
+    .filter(item => item.type === 'standalone' || item.messageId)
+    .map(item => {
+      if (item.messageId && typeof item.messageId === 'object') {
+        decryptMessageData(item.messageId, workspaceId || item.workspaceId);
+      }
+      return item;
+    });
 };
 
 const SavedMessage = model('SavedMessage', savedMessageSchema);

@@ -6,6 +6,7 @@ import fileUploadService from "../../services/fileUpload.service.js";
 import asyncHandler from "../../middleware/asyncHandler.js";
 import mongoose from "mongoose";
 import SavedMessage from "./SavedMessage.model.js";
+import { decryptMessageData } from "../../services/encryption/messageEncryption.service.js";
 import ScheduledMessage from "./ScheduledMessage.model.js";
 import FileReference from "../files/FileReference.model.js";
 import FileAsset from "../files/FileAsset.model.js";
@@ -746,7 +747,13 @@ export const toggleSaveMessage = asyncHandler(async (req, res) => {
       userId: req.user._id,
       messageId: {
         _id: message._id,
+        channelId: message.channelId,
         content: message.content,
+        htmlContent: message.htmlContent,
+        contentType: message.contentType,
+        gifMeta: message.gifMeta,
+        fileReferences: message.fileReferences,
+        senderSnapshot: message.senderSnapshot,
         createdAt: message.createdAt,
         authorId: message.authorId?._id
           ? { _id: message.authorId._id, name: message.authorId.name, avatar: message.authorId.avatar }
@@ -923,6 +930,10 @@ export const updateSavedMessageReminder = asyncHandler(async (req, res) => {
     })
     .populate('channelId', 'name type')
     .lean();
+
+  if (populated?.messageId && typeof populated.messageId === 'object') {
+    decryptMessageData(populated.messageId, req.workspaceId);
+  }
  
      
     
@@ -997,6 +1008,10 @@ export const snoozeSavedReminder = asyncHandler(async (req, res) => {
     .populate({ path: 'messageId', populate: { path: 'authorId', select: 'name avatar' } })
     .populate('channelId', 'name type')
     .lean();
+
+  if (populated?.messageId && typeof populated.messageId === 'object') {
+    decryptMessageData(populated.messageId, req.workspaceId);
+  }
 
   emitToUser(req.user._id, SOCKET_EVENTS.SAVED_MESSAGE_ADDED, { savedMessage: populated }, req.workspaceId);
 

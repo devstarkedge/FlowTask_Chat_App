@@ -2,7 +2,8 @@ import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { scale, verticalScale, moderateScale } from "../utils/responsive";
 import { AppAvatar } from "../components/common";
-import { Hash, Lock, Radio, Plus, ChevronUp, ChevronDown, MoreVertical, ArrowUpDown } from "lucide-react-native";
+import { Hash, Lock, Radio, Plus, ChevronUp, ChevronDown, MoreVertical, ArrowUpDown, BellOff } from "lucide-react-native";
+import { useNotificationPrefStore } from "../stores/notificationPrefStore";
 
 export const SkeletonCard = ({ colors }) => (
   <View style={[qcStyles.card, { borderColor: colors.border, backgroundColor: colors.card }]}>
@@ -150,6 +151,7 @@ export const ChannelRow = React.memo(({ channel, unreadCount, onPress, onLongPre
   const isSystem = channel.type === "system";
   const Icon = isSystem ? Radio : isPrivate ? Lock : Hash;
   const paddingLeft = moderateScale(16) + (indentLevel * moderateScale(16));
+  const isMuted = useNotificationPrefStore((s) => !!(channel?._id && s.mutedChannels?.[String(channel._id)]));
 
   return (
     <TouchableOpacity 
@@ -167,6 +169,9 @@ export const ChannelRow = React.memo(({ channel, unreadCount, onPress, onLongPre
       >
         {channel.name}
       </Text>
+      {isMuted && (
+        <BellOff size={14} color={colors.textSecondary} />
+      )}
       {unreadCount > 0 && (
         <View style={[chStyles.badge, { backgroundColor: colors.primary }]}>
           <Text style={[chStyles.badgeText, { color: colors.textOnPrimary }]}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
@@ -203,6 +208,7 @@ const addStyles = StyleSheet.create({
 });
 
 export const DMRow = React.memo(({ channel, unreadCount, onPress, colors, isSelf, indentLevel = 0 }) => {
+  const isMuted = useNotificationPrefStore((s) => !!(channel?._id && s.mutedChannels?.[String(channel._id)]));
   const dmUser = {
     _id: channel.dmRecipientId,
     name: channel.name,
@@ -223,6 +229,9 @@ export const DMRow = React.memo(({ channel, unreadCount, onPress, colors, isSelf
       >
         {isSelf ? "You" : channel.name}
       </Text>
+      {isMuted && (
+        <BellOff size={14} color={colors.textSecondary} />
+      )}
       {unreadCount > 0 && (
         <View style={[dmStyles.badge, { backgroundColor: colors.primary }]}>
           <Text style={[dmStyles.badgeText, { color: colors.textOnPrimary }]}>{unreadCount > 99 ? "99+" : unreadCount}</Text>

@@ -824,10 +824,15 @@ export function connectSocket() {
     const isAttendanceReport = Boolean(notification.reportingEventType)
     const isCriticalNotification = ['reminder_overdue', 'system', 'bot_alert', 'channel_invite'].includes(notification.type) || notification.priority === 'high'
 
-    // Drop notification if channel/user is muted
+    // Drop notification if channel/user is muted (matches chat-mobile)
     const store = useNotificationStore.getState();
-    const channelPrefs = store.preferences?.channels?.[notifChannelId] || store.preferences?.channels?.[String(notifChannelId)];
-    const isMuted = notifChannelId && (channelPrefs?.muted || channelPrefs?.paused);
+    const mutedMap = store.mutedChannels || {};
+    const notifIdStr = notifChannelId ? String(notifChannelId) : null;
+    const senderIdStr = notification.senderId ? String(notification.senderId) : null;
+    const isMuted = Boolean(
+      (notifIdStr && mutedMap[notifIdStr]) ||
+      (senderIdStr && mutedMap[senderIdStr])
+    );
     if (isMuted && !isCriticalNotification) {
       return // Suppress notification completely
     }

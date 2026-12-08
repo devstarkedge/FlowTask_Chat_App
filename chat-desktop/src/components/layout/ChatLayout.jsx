@@ -1321,7 +1321,10 @@ export default function ChatLayout() {
   }, []);
 
   useEffect(() => {
-    if (activeWorkspaceId) fetchChannels(activeWorkspaceId);
+    if (activeWorkspaceId) {
+      fetchChannels(activeWorkspaceId);
+      useNotificationStore.getState().fetchPreferences();
+    }
   }, [fetchChannels, activeWorkspaceId]);
 
   useEffect(() => {

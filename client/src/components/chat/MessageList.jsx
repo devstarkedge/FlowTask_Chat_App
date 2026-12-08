@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useChatStore } from "../../stores/chatStore";
 import { useChannelStore } from "../../stores/channelStore";
+import { isChatUnreadMessage } from "../../../../shared/projectActivity.js";
 import { useAuthStore } from "../../stores/authStore";
 import { conversationPresence } from "../../services/conversationPresence";
 import MessageItem from "./MessageItem";
@@ -89,6 +90,7 @@ export default function MessageList({
   const hasFetchedUnreads = useChannelStore((s) => s.hasFetchedUnreads);
   const markChannelAsRead = useChannelStore((s) => s.markChannelAsRead);
   const activeChannelId = useChannelStore((s) => s.activeChannelId);
+  const channel = useChannelStore((s) => s.channels.find((c) => String(c._id) === String(channelId)));
   const currentUserId = useAuthStore((s) => s.user?._id);
 
   // Keep the unread boundary fixed for this visit while unread messages remain.
@@ -291,7 +293,8 @@ export default function MessageList({
 
     const isOwnMessage = (m) =>
       Boolean(currentUserId && String(m?.authorId?._id || m?.authorId) === String(currentUserId));
-    const isUnreadCandidate = (m) => !isOwnMessage(m) && !isActivityMessage(m);
+    const isUnreadCandidate = (m) =>
+      !isOwnMessage(m) && isChatUnreadMessage(channel, m, workspaceId || channel?.workspaceId);
 
     const lastReadIndex = markerBoundary
       ? huddleMessages.findIndex((m) => String(m._id) === String(markerBoundary))
@@ -423,7 +426,7 @@ export default function MessageList({
     }
 
     return flattened;
-  }, [huddleTimeline, initialUnreadCount, currentUserId, hasMore]);
+  }, [huddleTimeline, initialUnreadCount, currentUserId, hasMore, channel, workspaceId]);
 
   const hasUnreadSeparator = useMemo(
     () => flattenedItems.some((item) => item.isUnreadSeparator),

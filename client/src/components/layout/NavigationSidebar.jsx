@@ -9,7 +9,7 @@ import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { useLaterStore } from '../../stores/laterStore';
 import { useScheduledStore } from '../../stores/scheduledStore';
 import { useFavoritesStore } from '../../stores/favoritesStore';
-import { Hash, Lock, MessageCircle, Users, Volume2, X, MessageSquareText, Globe, Compass, AppWindow, BookMarked, Clock, Star, ChevronDown, ChevronRight, Filter, Search } from "lucide-react";
+import { Hash, Lock, MessageCircle, Users, Volume2, X, MessageSquareText, Globe, Compass, AppWindow, BookMarked, Clock, Star, ChevronDown, ChevronRight, Filter, Search, BellOff } from "lucide-react";
 import { Avatar } from "../chat/MemberAvatarGroup";
 import CreateChannelModal from "../chat/CreateChannelModal";
 import CreateCategoryModal from "../chat/CreateCategoryModal";
@@ -1216,6 +1216,7 @@ function DMListItem({
   hasDraft,
 }) {
   const status = usePresenceStore((s) => s.presence[channel.dmRecipientId]) || "offline";
+  const isMuted = useNotificationStore((s) => !!(channel?._id && s.mutedChannels?.[String(channel._id)]));
   const isOnline = status === "online";
   const isAway = status === "away";
 
@@ -1287,6 +1288,15 @@ function DMListItem({
       isActive={isActive}
       isBold={unread > 0 || hasDraft}
       badge={unread}
+      indicator={
+        isMuted ? (
+          <BellOff
+            size={13}
+            title="Muted"
+            style={{ color: "var(--sidebar-text-dim, var(--text-muted))", opacity: 0.75, flexShrink: 0 }}
+          />
+        ) : undefined
+      }
       onClick={onClick}
     />
   );

@@ -4,6 +4,7 @@ import { useAuthStore } from '../stores/authStore';
 import { readReceiptAPI } from './api';
 import { getSocket } from './socket';
 import logger from '../utils/logger';
+import { isChatUnreadMessage } from '../../../shared/projectActivity.js';
 
 /**
  * UnreadManager — Centralized unread state management.
@@ -47,6 +48,15 @@ class UnreadManager {
       return;
     }
 
+    const channel = useChannelStore.getState().channels.find((c) => String(c._id) === String(channelId));
+    const workspaceId = message.workspaceId || channel?.workspaceId || null;
+
+    // Keep unread tracking only for actual chat messages (including FlowTask
+    // Check-in / Check-out messages), never Activity tab cards or bot/generic system cards.
+    if (!isChatUnreadMessage(channel, message, workspaceId)) {
+      return;
+    }
+
     // Check if user is actively viewing this conversation
     if (conversationPresence.isActive(channelId)) {
       // User is viewing this conversation — auto-mark as read
@@ -57,7 +67,6 @@ class UnreadManager {
 
       // If it's a DM channel, emit dm:markSeen immediately (no debounce)
       // so the sender's tick flips to blue without any delay.
-      const channel = useChannelStore.getState().channels.find((c) => c._id === channelId);
       if (channel?.type === 'dm') {
         try {
           const socket = getSocket();

@@ -1,6 +1,8 @@
 import ReadReceipt from './readReceipt.model.js';
 import Message from '../messages/Message.model.js';
 import { injectWorkspaceFilter } from '../../middleware/workspaceContext.js';
+import { isChatUnreadMessage } from '../../../shared/projectActivity.js';
+import Channel from '../channels/Channel.model.js';
 
 /**
  * ReadReceipt Repository — data access layer for read receipt documents.
@@ -38,11 +40,19 @@ class ReadReceiptRepository {
     const filter = injectWorkspaceFilter({ userId, channelId, messageId: null }, workspaceId);
     let resolvedLastMessageId = lastMessageId;
     if (!resolvedLastMessageId) {
-      const latestMsg = await Message.findOne(
+      const channel = await Channel.findOne(
+        injectWorkspaceFilter({ _id: channelId }, workspaceId),
+      ).lean().catch(() => null);
+      const latestCandidates = await Message.find(
         injectWorkspaceFilter({ channelId, isDeleted: false, threadId: null }, workspaceId),
-        { _id: 1 },
-      ).sort({ createdAt: -1, _id: -1 }).lean();
-      resolvedLastMessageId = latestMsg?._id || null;
+        { _id: 1, channelId: 1, workspaceId: 1, authorId: 1, contentType: 1, flowTaskRef: 1, activityMeta: 1, reportingMeta: 1, reportingEventId: 1, forwardMeta: 1, huddleMeta: 1, threadId: 1, isDeleted: 1 },
+      )
+        .populate('authorId', 'flowTaskUserId')
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(30)
+        .lean();
+      const latestChatMsg = latestCandidates.find((m) => isChatUnreadMessage(channel, m, workspaceId)) || latestCandidates[0];
+      resolvedLastMessageId = latestChatMsg?._id || null;
     }
     const updateFields = {
       lastReadAt: new Date(),

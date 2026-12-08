@@ -17,6 +17,7 @@ import { emitToUser } from '../../sockets/socketManager.js';
 import { SOCKET_EVENTS, MESSAGE_CONTENT_TYPES } from '../../config/constants.js';
 import readReceiptRepository from '../readReceipts/readReceipt.repository.js';
 import Message from "./Message.model.js";
+import { isChatUnreadMessage } from '../../../shared/projectActivity.js';
 
 
 /**
@@ -299,25 +300,39 @@ export const markUnread = asyncHandler(async (req, res) => {
   }
   
   const channelId = message.channelId;
+  const channel = await channelRepository.findById(channelId, { workspaceId }).catch(() => null);
 
-  // Find the message immediately preceding this one to set as lastReadMessageId
-  const previousMessage = await Message.findOne({
+  // Find the message immediately preceding this one (excluding Activity cards) to set as lastReadMessageId
+  const previousCandidates = await Message.find({
     channelId,
     workspaceId,
     isDeleted: false,
+    threadId: null,
     createdAt: { $lt: message.createdAt },
-  }).sort({ createdAt: -1 });
+  })
+    .select('_id channelId workspaceId authorId contentType flowTaskRef activityMeta reportingMeta reportingEventId forwardMeta huddleMeta threadId isDeleted')
+    .populate('authorId', 'flowTaskUserId')
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(50)
+    .lean();
 
+  const previousMessage = previousCandidates.find((m) => isChatUnreadMessage(channel, m, workspaceId)) || null;
   const lastReadMessageId = previousMessage ? previousMessage._id : null;
 
-  // Calculate new unread count (all messages on or after this message)
-  const unreadCount = await Message.countDocuments({
+  // Calculate new unread count (only actual chat messages on or after this message, excluding Activity cards)
+  const unreadCandidates = await Message.find({
     channelId,
     workspaceId,
     isDeleted: false,
+    threadId: null,
     createdAt: { $gte: message.createdAt },
-    authorId: { $ne: userId } // Don't count own messages
-  });
+    authorId: { $ne: userId }, // Don't count own messages
+  })
+    .select('_id channelId workspaceId authorId contentType flowTaskRef activityMeta reportingMeta reportingEventId forwardMeta huddleMeta threadId isDeleted')
+    .populate('authorId', 'flowTaskUserId')
+    .lean();
+
+  const unreadCount = unreadCandidates.filter((m) => isChatUnreadMessage(channel, m, workspaceId)).length;
 
   // Update read receipt
   await readReceiptRepository.setUnreadBoundary(

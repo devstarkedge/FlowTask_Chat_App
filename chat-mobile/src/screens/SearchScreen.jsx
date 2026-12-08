@@ -10,6 +10,7 @@ import { searchAPI } from '../services/api';
 import storage from '../services/storage';
 import { Search, X, Hash, Lock, MessageSquare, Clock, FileText, FileImage, FileVideo, FileAudio, Settings, Star, Users, Bell, AtSign, Link as LinkIcon, Bookmark, Pin, Brush, User as UserIcon } from 'lucide-react-native';
 import { AppAvatar , HeaderBackButton } from '../components/common';
+import AccountDrawer from '../components/AccountDrawer';
 import Toast from 'react-native-toast-message';
 import logger from '../utils/logger';
 import { useAuthStore } from '../stores/authStore';
@@ -28,6 +29,7 @@ export default function SearchScreen({ navigation }) {
   const [results, setResults] = useState(null);
   const [recent, setRecent] = useState([]);
   const [isFocused, setIsFocused] = useState(true);
+  const [accountDrawerVisible, setAccountDrawerVisible] = useState(false);
   const debounceRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -327,7 +329,16 @@ export default function SearchScreen({ navigation }) {
       >
         <View style={styles.header}>
           <Text style={[styles.headerTitle, { color: colors.textOnPrimary }]}>Search</Text>
-          <TouchableOpacity onPress={() => {/* optional profile press */}}>
+          <TouchableOpacity
+            onPress={() => {
+              Keyboard.dismiss();
+              inputRef.current?.blur();
+              setAccountDrawerVisible(true);
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Open profile menu"
+          >
             <AppAvatar user={user} size={36} showStatus statusSize={10} />
           </TouchableOpacity>
         </View>
@@ -410,6 +421,12 @@ export default function SearchScreen({ navigation }) {
           </Animated.View>
         </View>
       </View>
+
+      <AccountDrawer
+        visible={accountDrawerVisible}
+        onClose={() => setAccountDrawerVisible(false)}
+        navigation={navigation}
+      />
     </View>
   );
 }

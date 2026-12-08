@@ -5,6 +5,7 @@ import { readReceiptAPI } from './api';
 import { getSocket } from './socket';
 import { isChannelFollowingLatest } from '../utils/chatScrollUtils';
 import logger from '../utils/logger';
+import { isChatUnreadMessage } from '../../../shared/projectActivity.js';
 
 /**
  * UnreadManager — Centralized unread state management.
@@ -62,13 +63,12 @@ class UnreadManager {
       return;
     }
 
-    // Keep unread tracking only for real user messages, not activity/system/bot cards
-    if (
-      message.contentType === 'activity' ||
-      message.contentType === 'system' ||
-      message.contentType === 'bot' ||
-      Boolean(message.activityMeta)
-    ) {
+    const channel = useChannelStore.getState().channels.find((c) => String(c._id) === String(channelId));
+    const workspaceId = message.workspaceId || channel?.workspaceId || null;
+
+    // Keep unread tracking only for actual chat messages (including FlowTask
+    // Check-in / Check-out messages), never Activity tab cards or bot/generic system cards.
+    if (!isChatUnreadMessage(channel, message, workspaceId)) {
       return;
     }
 
@@ -84,7 +84,6 @@ class UnreadManager {
 
       // If it's a DM channel, emit dm:markSeen immediately (no debounce)
       // so the sender's tick flips to blue without any delay.
-      const channel = useChannelStore.getState().channels.find((c) => c._id === channelId);
       if (channel?.type === 'dm') {
         try {
           const socket = getSocket();

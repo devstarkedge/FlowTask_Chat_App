@@ -6,6 +6,8 @@ import readReceiptRepository from "./readReceipt.repository.js";
 import channelService from '../channels/channel.service.js';
 import { emitToUser } from "../../sockets/socketManager.js";
 import { SOCKET_EVENTS } from "../../config/constants.js";
+import Message from "../messages/Message.model.js";
+import { supportsProjectActivity, isChatUnreadMessage } from "../../../shared/projectActivity.js";
 
 /**
  * GET /api/chat/unread
@@ -27,10 +29,38 @@ export const getUnread = asyncHandler(async (req, res) => {
     { includeSidebarDetails: false },
   );
   const allowedChannelIds = new Set(accessibleChannels.map((channel) => channel._id.toString()));
+  const channelMap = new Map(accessibleChannels.map((channel) => [channel._id.toString(), channel]));
   const authorizedUnreads = unreads.filter((receipt) =>
     receipt.channelId && allowedChannelIds.has(receipt.channelId._id.toString()),
   );
   for (const receipt of authorizedUnreads) {
+    const channelIdStr = receipt.channelId._id.toString();
+    const channelObj = channelMap.get(channelIdStr);
+    if (receipt.unreadCount > 0 && supportsProjectActivity(channelObj, workspaceId)) {
+      let sinceDate = receipt.lastReadAt || null;
+      if (receipt.lastReadMessageId) {
+        const lastReadMsg = await Message.findById(receipt.lastReadMessageId).select('createdAt').lean();
+        if (lastReadMsg?.createdAt) {
+          sinceDate = lastReadMsg.createdAt;
+        }
+      }
+      const candidates = await Message.find({
+        channelId: channelObj._id,
+        workspaceId,
+        isDeleted: false,
+        threadId: null,
+        authorId: { $ne: userId },
+        ...(sinceDate ? { createdAt: { $gt: sinceDate } } : {}),
+      })
+        .select('_id channelId workspaceId authorId contentType flowTaskRef activityMeta reportingMeta reportingEventId forwardMeta huddleMeta threadId isDeleted')
+        .populate('authorId', 'flowTaskUserId')
+        .lean();
+      const reconciledCount = candidates.filter((m) => isChatUnreadMessage(channelObj, m, workspaceId)).length;
+      if (reconciledCount !== receipt.unreadCount) {
+        receipt.unreadCount = reconciledCount;
+        ReadReceipt.updateOne({ _id: receipt._id }, { $set: { unreadCount: reconciledCount } }).catch(() => {});
+      }
+    }
     if (receipt.channelId?.lastMessagePreview) {
       receipt.channelId.lastMessagePreview = decryptPreview(receipt.channelId.lastMessagePreview, workspaceId);
     }

@@ -7,6 +7,7 @@ import { useThreadStore } from "../stores/threadStore";
 import { useLaterStore } from "../stores/laterStore";
 import { useDraftStore } from "../stores/draftStore";
 import { useScheduledStore } from "../stores/scheduledStore";
+import { useNotificationPrefStore } from "../stores/notificationPrefStore";
 import { categoryAPI, getWorkspaceContextVersion } from "../services/api";
 import { useTranslation } from "../utils/i18n";
 import { useShallow } from 'zustand/react/shallow';
@@ -104,6 +105,7 @@ export const useHomeData = (navigation) => {
       fetchDrafts?.(activeWorkspace?._id).catch(console.error),
       fetchScheduledMessages?.().catch(console.error),
       (!silent || force) ? fetchCategories?.().catch(console.error) : Promise.resolve(),
+      (!silent || force) ? useNotificationPrefStore.getState().fetchPreferences().catch(() => {}) : Promise.resolve(),
       (!silent || force || !hasDepartmentsRef.current) ? categoryAPI.getDepartments()
         .then(res => {
           if (activeWorkspaceIdRef.current === workspaceId && getWorkspaceContextVersion() === contextVersion && res.data && res.data.data) {

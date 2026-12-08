@@ -108,13 +108,30 @@ export class NotificationService {
       return true
     }
 
-    // Check channel mute / paused status
+    // Check channel mute / paused status (matches chat-mobile)
     const channelId = event.channelId || event.conversationId
-    if (channelId && notifStore?.preferences?.channels) {
-      const channelPrefs =
-        notifStore.preferences.channels[channelId] ||
-        notifStore.preferences.channels[String(channelId)]
-      if ((channelPrefs?.muted || channelPrefs?.paused) && !isCritical) {
+    const senderId = event.sender?.id
+    const mutedMap = notifStore?.mutedChannels || {}
+    const isMutedInMap = Boolean(
+      (channelId && mutedMap[String(channelId)]) ||
+      (senderId && mutedMap[String(senderId)])
+    )
+    if (isMutedInMap && !isCritical) {
+      return true
+    }
+    if (channelId && notifStore?.preferences) {
+      const prefs = notifStore.preferences
+      const cid = String(channelId)
+      const override =
+        prefs.dms?.overrides?.[cid] ||
+        prefs.channels?.overrides?.[cid] ||
+        prefs.groups?.overrides?.[cid] ||
+        (prefs.channels?.[cid] && cid !== 'overrides' && cid !== 'defaultLevel' ? prefs.channels[cid] : null)
+      if (
+        (override?.muted || override?.paused) &&
+        (!override.muteUntil || new Date(override.muteUntil) > new Date()) &&
+        !isCritical
+      ) {
         return true
       }
     }

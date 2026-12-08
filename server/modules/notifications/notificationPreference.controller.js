@@ -105,6 +105,11 @@ export const updateChannelPreference = asyncHandler(async (req, res) => {
     userId, workspaceId, channelId, sectionKey, override,
   );
 
+  // Broadcast preference change to all user's devices (Mobile, Windows, macOS)
+  emitToUser(userId.toString(), SOCKET_EVENTS.NOTIFICATION_PREFERENCES_UPDATED, {
+    preferences: updated,
+  }, workspaceId?.toString());
+
   res.json({ success: true, data: updated });
 });
 
@@ -119,6 +124,11 @@ export const removeChannelPreference = asyncHandler(async (req, res) => {
   const updated = await NotificationPreference.removeChannelOverride(
     userId, workspaceId, channelId, sectionKey,
   );
+
+  // Broadcast preference change to all user's devices (Mobile, Windows, macOS)
+  emitToUser(userId.toString(), SOCKET_EVENTS.NOTIFICATION_PREFERENCES_UPDATED, {
+    preferences: updated,
+  }, workspaceId?.toString());
 
   res.json({ success: true, data: updated });
 });

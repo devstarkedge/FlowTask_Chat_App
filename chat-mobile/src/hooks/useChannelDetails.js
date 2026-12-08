@@ -33,9 +33,10 @@ export const useChannelDetails = (channelId, channelName, navigation) => {
   const hostMember = resolveChannelHost({ channel, members: rawMembers, workspaceMembers, currentUser });
   const members = sortMembersWithHostFirst(rawMembers, channel, hostMember);
   const [showMembersList, setShowMembersList] = useState(false);
-  const isMutedStore = useNotificationPrefStore((s) => !!s.mutedChannels?.[channelId]);
+  const isMutedStore = useNotificationPrefStore((s) => !!s.mutedChannels?.[String(channelId)]);
+  const hasPrefStoreLoaded = useNotificationPrefStore((s) => s.preferences !== null);
   const [isMutedLocal, setIsMutedLocal] = useState(false);
-  const isMuted = isMutedStore || isMutedLocal;
+  const isMuted = hasPrefStoreLoaded ? isMutedStore : isMutedLocal;
   const [isMuteLoading, setIsMuteLoading] = useState(false);
 
   const [isEditingName, setIsEditingName] = useState(false);
@@ -58,16 +59,18 @@ export const useChannelDetails = (channelId, channelName, navigation) => {
 
   const fetchNotificationPrefs = useCallback(async () => {
     try {
-      const res = await notificationPrefAPI.get();
-      const prefs = res.data?.data || res.data || {};
+      await useNotificationPrefStore.getState().fetchPreferences();
+      const prefs = useNotificationPrefStore.getState().preferences || {};
       const cIdStr = String(channelId);
       const channelPrefs = prefs.dms?.overrides?.[cIdStr] ||
         prefs.channels?.overrides?.[cIdStr] ||
         prefs.groups?.overrides?.[cIdStr] ||
         prefs.channels?.[cIdStr];
-      if (channelPrefs) {
-        setIsMutedLocal(Boolean(channelPrefs.muted || channelPrefs.paused));
-      }
+      const activeMute = Boolean(
+        (channelPrefs?.muted || channelPrefs?.paused) &&
+        (!channelPrefs.muteUntil || new Date(channelPrefs.muteUntil) > new Date())
+      );
+      setIsMutedLocal(activeMute);
     } catch (err) {
       logger.error('Failed to load notification preferences:', err);
     }
@@ -190,7 +193,11 @@ export const useChannelDetails = (channelId, channelName, navigation) => {
     setIsMuteLoading(true);
     setIsMutedLocal(val);
     try {
-      const section = (channel?.type === 'dm' || isOneToOneDM) ? 'dms' : (channel?.type === 'private' || channel?.type === 'team') ? 'groups' : 'channels';
+      const section = (channel?.type === 'dm' || isOneToOneDM)
+        ? 'dms'
+        : (channel?.type === 'private' || channel?.type === 'team' || channel?.visibility === 'private')
+          ? 'groups'
+          : 'channels';
       await useNotificationPrefStore.getState().toggleChannelMute(channelId, val, section);
     } catch (err) {
       logger.error('Failed to update channel mute preferences:', err);

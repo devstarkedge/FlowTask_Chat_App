@@ -13,6 +13,8 @@ import {
   Star,
   FolderInput,
   Trash2,
+  Bell,
+  BellOff,
 } from "lucide-react";
 import { categoryAPI } from "../../services/api";
 import toast from "react-hot-toast";
@@ -21,6 +23,7 @@ import { useChannelStore } from "../../stores/channelStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useFavoritesStore } from "../../stores/favoritesStore";
 import { usePresenceStore } from "../../stores/presenceStore";
+import { useNotificationStore } from "../../stores/notificationStore";
 import EditChannelModal from "./EditChannelModal";
 import AddMemberModal from "./AddMemberModal";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
@@ -61,6 +64,7 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAddMember, setShowAddMember] = useState(false);
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
+  const [isMuteLoading, setIsMuteLoading] = useState(false);
   const categoryDropdownRef = useRef(null);
 
   // Close "Move To" dropdown on outside click or Escape key
@@ -85,6 +89,8 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
   }, [showCategoryDropdown]);
 
   const channelId = channel?._id?.toString?.();
+  const isMuted = useNotificationStore((s) => !!(channelId && s.mutedChannels?.[channelId]));
+  const toggleChannelMute = useNotificationStore((s) => s.toggleChannelMute);
   const isStarred = channelId
     ? isFavorited("channel", channelId) || isFavorited("private_channel", channelId) || isFavorited("project", channelId)
     : false;
@@ -128,6 +134,7 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
     myMembership?.channelRole === "admin" ||
     ["owner", "admin"].includes(activeWorkspace?.role);
   const isDM = channel.type === "dm";
+  const isOneToOneDM = isDM && (channel?.dmParticipants?.length || 0) <= 2 && !channel?.isGroupDM;
   const isSystem = channel.type === "system";
   const isSystemManagedProject =
     channel.type === "project" && channel.systemManaged;
@@ -167,6 +174,25 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
     }
     return name
   }, [channel, isDM, user])
+
+  const handleToggleMute = async () => {
+    if (!channelId || isMuteLoading) return;
+    const nextMuted = !isMuted;
+    setIsMuteLoading(true);
+    try {
+      const section = (isDM || isOneToOneDM)
+        ? "dms"
+        : (channel?.type === "private" || channel?.type === "team" || channel?.visibility === "private")
+          ? "groups"
+          : "channels";
+      await toggleChannelMute(channelId, nextMuted, section);
+      toast.success(nextMuted ? "Muted conversation" : "Unmuted conversation");
+    } catch {
+      toast.error("Failed to update notification settings.");
+    } finally {
+      setIsMuteLoading(false);
+    }
+  };
 
   /* ── ask for confirmation then act ── */
   const askRemove = async (memberId, memberName) => {
@@ -515,6 +541,76 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
               <p className="cip-info-text">{channel.description}</p>
             </div>
           )}
+
+          {/* ── Mute Notifications / Settings ── */}
+          <div className="cip-info-block" style={{ marginBottom: 14 }}>
+            {isOneToOneDM && (
+              <div className="cip-info-label" style={{ marginBottom: 8 }}>
+                Settings
+              </div>
+            )}
+            <div
+              style={{
+                display: "flex",
+                alignItems: isOneToOneDM ? "flex-start" : "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: isOneToOneDM ? "flex-start" : "center", gap: 10, flex: 1, minWidth: 0 }}>
+                {isMuted ? (
+                  <BellOff size={16} style={{ color: "var(--text-primary)", marginTop: isOneToOneDM ? 2 : 0, flexShrink: 0 }} />
+                ) : (
+                  <Bell size={16} style={{ color: "var(--text-primary)", marginTop: isOneToOneDM ? 2 : 0, flexShrink: 0 }} />
+                )}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>
+                    {isOneToOneDM ? "Mute" : "Mute Notifications"}
+                  </div>
+                  {isOneToOneDM && (
+                    <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 0", lineHeight: 1.4 }}>
+                      Muted conversations will always appear read and you won't receive any notifications from them.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isMuted}
+                aria-label={isOneToOneDM ? "Mute" : "Mute Notifications"}
+                disabled={isMuteLoading}
+                onClick={handleToggleMute}
+                style={{
+                  position: "relative",
+                  width: 36,
+                  height: 20,
+                  borderRadius: 999,
+                  border: "none",
+                  cursor: isMuteLoading ? "wait" : "pointer",
+                  background: isMuted ? "var(--accent-primary, #3b82f6)" : "var(--bg-hover, rgba(120, 120, 128, 0.32))",
+                  transition: "background 0.18s ease",
+                  flexShrink: 0,
+                  padding: 0,
+                  opacity: isMuteLoading ? 0.6 : 1,
+                }}
+              >
+                <span
+                  style={{
+                    position: "absolute",
+                    top: 2,
+                    left: isMuted ? 18 : 2,
+                    width: 16,
+                    height: 16,
+                    borderRadius: "50%",
+                    background: "#ffffff",
+                    boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+                    transition: "left 0.18s ease",
+                  }}
+                />
+              </button>
+            </div>
+          </div>
 
           {/* ── Members section ── */}
           <div>

@@ -240,7 +240,7 @@ export async function handleReportingEvent(payload, workspaceId, { restoringHist
     // missing client entry without issuing another unread increment.
     if (created) {
       const { default: messageService } = await import('../messages/message.service.js');
-      await messageService._incrementUnreadForChannel(channel._id, bot._id, String(workspaceId));
+      await messageService._incrementUnreadForChannel(channel._id, bot._id, String(workspaceId), message._id);
     }
     const [persisted] = await attachReportingProfiles([await messageRepository.findById(message._id, { workspaceId })], workspaceId);
     const notificationManaged = isAttendanceNotificationEvent(payload.eventType);

@@ -1,6 +1,7 @@
 import React from "react";
-import { Hash, Lock, Users, MessageCircle, Volume2, BookMarked } from "lucide-react";
+import { Hash, Lock, Users, MessageCircle, Volume2, BookMarked, BellOff } from "lucide-react";
 import SidebarItem from "./SidebarItem";
+import { useNotificationStore } from "../../../stores/notificationStore";
 
 const CHANNEL_ICONS = {
   project: Hash,
@@ -21,6 +22,7 @@ export default function ChannelListItem({
   hasDraft,
   onRemove,
 }) {
+  const isMuted = useNotificationStore((s) => !!(channel?._id && s.mutedChannels?.[String(channel._id)]));
   let Icon = CHANNEL_ICONS[channel.type] || Hash;
   if (channel.visibility === "private") Icon = Lock;
   else if (channel.visibility === "public") Icon = Hash;
@@ -43,6 +45,15 @@ export default function ChannelListItem({
       isActive={isActive}
       isBold={unread > 0 || hasDraft}
       badge={unread}
+      indicator={
+        isMuted ? (
+          <BellOff
+            size={13}
+            title="Muted"
+            style={{ color: "var(--sidebar-text-dim, var(--text-muted))", opacity: 0.75, flexShrink: 0 }}
+          />
+        ) : undefined
+      }
       onClick={onClick}
       onRemove={onRemove}
     />

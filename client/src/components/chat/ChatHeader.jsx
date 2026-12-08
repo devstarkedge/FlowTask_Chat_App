@@ -6,10 +6,11 @@ import toast from "react-hot-toast";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { useDeleteConfirm } from "../../hooks/useDeleteConfirm";
 import { isChatAppChannel } from "../../utils/channelOrigin";
-import { MessageCircle, Search, Menu, Pin, FileText, Activity, Star, Headphones, Info, MoreVertical, BookCopy, Check, X, Plus, Trash2, LogOut } from "lucide-react";
+import { MessageCircle, Search, Menu, Pin, FileText, Activity, Star, Headphones, Info, MoreVertical, BookCopy, Check, X, Plus, Trash2, LogOut, Bell, BellOff } from "lucide-react";
 import ChannelMemberCount from "./ChannelMemberCount";
 import { useChannelStore } from "../../stores/channelStore";
 import { useChatStore } from "../../stores/chatStore";
+import { useNotificationStore } from "../../stores/notificationStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useCanvasStore } from "../../stores/canvasStore";
 import { useFavoritesStore } from "../../stores/favoritesStore";
@@ -63,6 +64,9 @@ export default function ChatHeader({
   const channel = useChannelStore((s) =>
     s.channels.find((c) => c._id === channelProp?._id) || channelProp
   );
+  const channelIdStr = channel?._id ? String(channel._id) : null;
+  const isMuted = useNotificationStore((s) => !!(channelIdStr && s.mutedChannels?.[channelIdStr]));
+  const toggleChannelMute = useNotificationStore((s) => s.toggleChannelMute);
   const { user } = useAuthStore();
   const { workspaceId } = useParams();
   const { isFavorited, toggleFavorite } = useFavoritesStore();
@@ -401,6 +405,14 @@ export default function ChatHeader({
           >
             {displayChannelName}
           </h2>
+          {isMuted && (
+            <BellOff
+              size={14}
+              className="shrink-0"
+              style={{ color: "var(--text-muted)" }}
+              title="Muted"
+            />
+          )}
 {/* 
           {isPrivate && (
             <Lock size={10} className="shrink-0" style={{ color: "var(--text-muted)" }} />
@@ -469,6 +481,28 @@ export default function ChatHeader({
                 Channel
               </p>
               <DropItem icon={Info}        iconColor="blue" label="Channel details"  sublabel="Settings, members & more" onClick={() => { toggleInfoPanel(); setShowMoreActions(false); }} />
+              <DropItem
+                icon={isMuted ? Bell : BellOff}
+                iconColor="gray"
+                label={isMuted ? "Unmute Notifications" : "Mute Notifications"}
+                sublabel={isMuted ? "Resume notifications for this conversation" : "Silence notifications for this conversation"}
+                onClick={async () => {
+                  if (!channelIdStr) return;
+                  setShowMoreActions(false);
+                  const nextMuted = !isMuted;
+                  const section = channel?.type === "dm"
+                    ? "dms"
+                    : (channel?.type === "private" || channel?.type === "team" || channel?.visibility === "private")
+                      ? "groups"
+                      : "channels";
+                  try {
+                    await toggleChannelMute(channelIdStr, nextMuted, section);
+                    toast.success(nextMuted ? "Muted conversation" : "Unmuted conversation");
+                  } catch {
+                    toast.error("Failed to update notification settings.");
+                  }
+                }}
+              />
               {canDeleteChannel && (
                 <DropItem
                   icon={Trash2}

@@ -84,23 +84,27 @@ export const useNotificationPrefStore = create((set, get) => ({
         try {
           const { useChannelStore } = require('./channelStore');
           const channel = useChannelStore.getState().channels?.find((c) => String(c._id) === idStr);
-          if (channel?.type === 'dm' || channel?.isDM) {
-            sectionKey = 'dms';
-          } else if (channel?.type === 'private' || channel?.type === 'team') {
-            sectionKey = 'groups';
-          } else {
-            sectionKey = 'channels';
-          }
+        if (channel?.type === 'dm' || channel?.isDM) {
+          sectionKey = 'dms';
+        } else if (channel?.type === 'private' || channel?.type === 'team' || channel?.visibility === 'private') {
+          sectionKey = 'groups';
+        } else {
+          sectionKey = 'channels';
+        }
         } catch (_) {
           sectionKey = 'channels';
         }
       }
 
-      await notificationPrefAPI.updateChannel(channelId, {
+      const { data } = await notificationPrefAPI.updateChannel(channelId, {
         muted: isMuted,
         paused: isMuted,
         section: sectionKey,
       });
+      const updatedPrefs = data?.data || data;
+      if (updatedPrefs && typeof updatedPrefs === 'object') {
+        set({ preferences: updatedPrefs });
+      }
     } catch (error) {
       logger.error('Failed to update channel mute preferences:', error);
       set((state) => ({

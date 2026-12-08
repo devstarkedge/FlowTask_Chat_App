@@ -1,4 +1,4 @@
-import { messageTimeline } from '../../../shared/projectActivity.js';
+import { messageTimeline, isChatUnreadMessage } from '../../../shared/projectActivity.js';
 import { attachReportingHistory } from '../reporting/reportingHistory.service.js';
 import { isReportingChannel, canAccessReportingChannel, reportingRecipients } from '../reporting/reportingAccess.js';
 import { authorizeFileReferences } from '../files/fileAccess.service.js';
@@ -593,10 +593,18 @@ class MessageService {
       emitToChannel(channelId.toString(), SOCKET_EVENTS.MESSAGE_CREATE, { message: socketPayload }, workspaceId?.toString());
     }
 
-    // Increment unread counts for members not currently viewing the channel.
-    // Pass the bot user id as the "sender" so it is excluded from its own unread count
-    // (the bot never reads messages, but we exclude it to avoid noise).
-    this._incrementUnreadForChannel(channelId, botUser._id, workspaceId?.toString()).catch(() => {});
+    // Increment unread counts only for actual chat messages (never Activity tab cards).
+    // Pass the bot user id as the "sender" so it is excluded from its own unread count.
+    const channel = await channelRepository.findById(channelId, { workspaceId: workspaceId?.toString() }).catch(() => null);
+    if (isChatUnreadMessage(channel, socketPayload, workspaceId?.toString())) {
+      this._incrementUnreadForChannel(
+        channelId,
+        botUser._id,
+        workspaceId?.toString(),
+        message._id,
+        normalizedVisibleTo,
+      ).catch(() => {});
+    }
 
     return message;
   }
@@ -1155,7 +1163,7 @@ class MessageService {
    * will have messages auto-marked as read instead of incrementing unread.
    * @private
    */
-  async _incrementUnreadForChannel(channelId, senderUserId, workspaceId, messageId = null) {
+  async _incrementUnreadForChannel(channelId, senderUserId, workspaceId, messageId = null, visibleTo = null) {
     try {
       const { getIO } = await import('../../sockets/socketManager.js');
       const { buildRoomName } = await import('../../config/constants.js');
@@ -1182,7 +1190,15 @@ class MessageService {
         readReceiptRepository.markChannelAsRead(senderUserId, channelId, messageId, workspaceId).catch(() => {});
       }
 
-      const targetUserIds = memberIds.filter(id => id.toString() !== senderUserId.toString());
+      const visibleSet = Array.isArray(visibleTo) && visibleTo.length > 0
+        ? new Set(visibleTo.map(id => id.toString()))
+        : null;
+      const targetUserIds = memberIds.filter(id => {
+        const idStr = id.toString();
+        if (idStr === senderUserId.toString()) return false;
+        if (visibleSet && !visibleSet.has(idStr)) return false;
+        return true;
+      });
       if (targetUserIds.length === 0) return;
 
       // Use bulkWrite with upsert to safely increment or initialize unread counts

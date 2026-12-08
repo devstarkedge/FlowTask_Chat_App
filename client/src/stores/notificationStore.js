@@ -4,6 +4,56 @@ import { notificationAPI } from '../services/api'
 import logger from '../utils/logger'
 import { normalizeNotification } from '../utils/notificationFormat'
 import { useAuthStore } from './authStore'
+import { useChannelStore } from './channelStore'
+
+export const extractMutedChannels = (prefs) => {
+  const mutedMap = {}
+  if (!prefs) return mutedMap
+
+  const extractMutes = (overrides) => {
+    if (!overrides) return
+    if (overrides instanceof Map) {
+      for (const [id, val] of overrides.entries()) {
+        if (val?.muted || val?.paused) {
+          if (!val.muteUntil || new Date(val.muteUntil) > new Date()) {
+            mutedMap[String(id)] = true
+          }
+        }
+      }
+      return
+    }
+    if (typeof overrides === 'object') {
+      Object.keys(overrides).forEach((id) => {
+        const val = overrides[id]
+        if (val?.muted || val?.paused) {
+          if (!val.muteUntil || new Date(val.muteUntil) > new Date()) {
+            mutedMap[String(id)] = true
+          }
+        }
+      })
+    }
+  }
+
+  extractMutes(prefs.dms?.overrides)
+  extractMutes(prefs.channels?.overrides)
+  extractMutes(prefs.groups?.overrides)
+
+  // Legacy fallback if channels was stored as flat map
+  if (prefs.channels && typeof prefs.channels === 'object') {
+    Object.keys(prefs.channels).forEach((key) => {
+      if (key !== 'overrides' && key !== 'defaultLevel') {
+        const val = prefs.channels[key]
+        if (val?.muted || val?.paused) {
+          if (!val.muteUntil || new Date(val.muteUntil) > new Date()) {
+            mutedMap[String(key)] = true
+          }
+        }
+      }
+    })
+  }
+
+  return mutedMap
+}
 
 export const useNotificationStore = create((set, get) => ({
   notifications: [],
@@ -14,6 +64,7 @@ export const useNotificationStore = create((set, get) => ({
 
   // ─── Notification Preferences ──────────────────────────────────────
   preferences: null,
+  mutedChannels: {},
   preferencesLoading: false,
 
   // ─── Pause state ───────────────────────────────────────────────────
@@ -193,7 +244,13 @@ export const useNotificationStore = create((set, get) => ({
       const prefs = data?.data || data || {}
       const pauseActive = prefs.pause?.active || false
       const resumeAt = prefs.pause?.resumeAt || null
-      set({ preferences: prefs, preferencesLoading: false, isPaused: pauseActive, pauseResumeAt: resumeAt })
+      set({
+        preferences: prefs,
+        mutedChannels: extractMutedChannels(prefs),
+        preferencesLoading: false,
+        isPaused: pauseActive,
+        pauseResumeAt: resumeAt,
+      })
       if (pauseActive && resumeAt) get()._schedulePauseExpiry(resumeAt)
     } catch (error) {
       set({ preferencesLoading: false })
@@ -208,6 +265,7 @@ export const useNotificationStore = create((set, get) => ({
       const prefs = data?.data || data || {}
       set({
         preferences: prefs,
+        mutedChannels: extractMutedChannels(prefs),
         isPaused: prefs.pause?.active || false,
         pauseResumeAt: prefs.pause?.resumeAt || null,
       })
@@ -222,11 +280,57 @@ export const useNotificationStore = create((set, get) => ({
   updateChannelPreference: async (channelId, pref) => {
     try {
       const { data } = await notificationAPI.updateChannelPreference(channelId, pref)
-      set({ preferences: data?.data || data || get().preferences })
+      const prefs = data?.data || data || get().preferences
+      set({
+        preferences: prefs,
+        mutedChannels: extractMutedChannels(prefs),
+      })
       return true
     } catch (error) {
       logger.error('Failed to update channel preference:', error)
       return false
+    }
+  },
+
+  // ─── Toggle channel/DM mute (matches chat-mobile) ────────────────────
+  toggleChannelMute: async (channelId, isMuted, section = null) => {
+    const idStr = String(channelId)
+    set((state) => ({
+      mutedChannels: { ...state.mutedChannels, [idStr]: Boolean(isMuted) },
+    }))
+
+    try {
+      let sectionKey = section
+      if (!sectionKey) {
+        const channel = useChannelStore.getState().channels?.find((c) => String(c._id) === idStr)
+        if (channel?.type === 'dm' || channel?.isDM) {
+          sectionKey = 'dms'
+        } else if (channel?.type === 'private' || channel?.type === 'team' || channel?.visibility === 'private') {
+          sectionKey = 'groups'
+        } else {
+          sectionKey = 'channels'
+        }
+      }
+
+      const { data } = await notificationAPI.updateChannelPreference(channelId, {
+        muted: Boolean(isMuted),
+        paused: Boolean(isMuted),
+        section: sectionKey,
+      })
+      const prefs = data?.data || data
+      if (prefs) {
+        set({
+          preferences: prefs,
+          mutedChannels: extractMutedChannels(prefs),
+        })
+      }
+      return true
+    } catch (error) {
+      logger.error('Failed to update channel mute preferences:', error)
+      set((state) => ({
+        mutedChannels: { ...state.mutedChannels, [idStr]: !isMuted },
+      }))
+      throw error
     }
   },
 
@@ -278,6 +382,7 @@ export const useNotificationStore = create((set, get) => ({
     const resumeAt = prefs.pause?.resumeAt || null
     set({
       preferences: prefs,
+      mutedChannels: extractMutedChannels(prefs),
       isPaused: pauseActive,
       pauseResumeAt: resumeAt,
     })
@@ -324,6 +429,7 @@ export const useNotificationStore = create((set, get) => ({
       hasMore: false,
       cursor: null,
       preferences: null,
+      mutedChannels: {},
       preferencesLoading: false,
       isPaused: false,
       pauseResumeAt: null,

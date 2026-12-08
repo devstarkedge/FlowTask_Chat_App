@@ -46,3 +46,22 @@ export function messageTimeline(channel, message, workspaceId) {
   // Keep records without reliable project metadata accessible in Messages.
   return hasProjectReference || hasProjectEvent ? 'activity' : 'messages';
 }
+
+export function isChatUnreadMessage(channel, message, workspaceId) {
+  if (!message || message.isDeleted || message.threadId) return false;
+  if (channel && messageTimeline(channel, message, workspaceId) === 'activity') {
+    return false;
+  }
+  if (message.reportingMeta || message.reportingEventId) {
+    return true;
+  }
+  if (
+    message.contentType === 'activity' ||
+    message.contentType === 'system' ||
+    message.contentType === 'bot' ||
+    Boolean(message.activityMeta)
+  ) {
+    return false;
+  }
+  return true;
+}

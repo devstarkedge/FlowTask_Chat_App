@@ -636,9 +636,9 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
                 </span>
                 <span className="cip-count-badge">{memberCount}</span>
               </div>
-              {!isDM && ((() => { const h = members.find((m) => m.isHost || m.channelRole === "owner" || (createdById && String(m._id || m.userId) === String(createdById))); return h?.name || (typeof channel.createdBy === "object" ? channel.createdBy?.name : null); })()) && (
+              {!isDM && ((() => { const h = members.find((m) => m.isHost); return h?.name || (members.length === 0 && typeof channel.createdBy === "object" ? channel.createdBy?.name : null); })()) && (
                 <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 500 }}>
-                  Host: <strong style={{ color: "var(--text-secondary)" }}>{(() => { const h = members.find((m) => m.isHost || m.channelRole === "owner" || (createdById && String(m._id || m.userId) === String(createdById))); return h?.name || (typeof channel.createdBy === "object" ? channel.createdBy?.name : null); })()}</strong>
+                  Host: <strong style={{ color: "var(--text-secondary)" }}>{(() => { const h = members.find((m) => m.isHost); return h?.name || (members.length === 0 && typeof channel.createdBy === "object" ? channel.createdBy?.name : null); })()}</strong>
                 </span>
               )}
             </div>
@@ -659,7 +659,7 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
                     >
                       <MemberItem
                         member={member}
-                        isHost={Boolean(member.isHost || member.channelRole === 'owner' || (createdById && String(member._id || member.userId) === String(createdById)))}
+                        isHost={Boolean(member.isHost)}
                         onOpenProfile={onOpenProfile}
                         canRemove={
                           canManageMembership &&
@@ -694,7 +694,7 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
                     >
                       <MemberItem
                         member={member}
-                        isHost={Boolean(member.isHost || member.channelRole === 'owner' || (createdById && String(member._id || member.userId) === String(createdById)))}
+                        isHost={Boolean(member.isHost)}
                         onOpenProfile={onOpenProfile}
                         canRemove={
                           canManageMembership &&
@@ -732,7 +732,7 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
                     >
                       <MemberItem
                         member={member}
-                        isHost={Boolean(member.isHost || member.channelRole === 'owner' || (createdById && String(member._id || member.userId) === String(createdById)))}
+                        isHost={Boolean(member.isHost)}
                         onOpenProfile={onOpenProfile}
                         canRemove={false}
                       />

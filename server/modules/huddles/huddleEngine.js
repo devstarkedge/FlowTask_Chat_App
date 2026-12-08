@@ -264,8 +264,11 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
         if(!hostConnected) {
           const nextHost=selectNextHostParticipant(state.participants);
           if(nextHost && String(nextHost.userId)!==currentHostId) {
-            const newHostId=String(nextHost.userId);
-            if(repository.transferHost) await repository.transferHost(state.huddle._id,currentHostId,newHostId);
+            const candidateHostId=String(nextHost.userId);
+            const authoritativeHostId=repository.transferHost
+              ? await repository.transferHost(state.huddle._id,currentHostId,candidateHostId)
+              : candidateHostId;
+            const newHostId=String(authoritativeHostId || candidateHostId);
             state.huddle.hostId=newHostId;
             hostTransfer={previousHostId:currentHostId,hostId:newHostId,reason:action};
             changed=true;

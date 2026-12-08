@@ -48,7 +48,7 @@ export const useHuddleStore=create((set,get)=>({
       const existing=current.byChannel[channelId];
       if(!existing?.huddle)return current;
       if(payload.huddleId && String(existing.huddle._id)!==String(payload.huddleId))return current;
-      if(Number.isFinite(payload.revision) && Number.isFinite(existing.revision) && existing.revision>payload.revision)return current;
+      if(Number.isFinite(existing.revision) && (!Number.isFinite(payload.revision) || existing.revision>payload.revision))return current;
       const currentHostId=existing.huddle.hostId ?? existing.huddle.startedBy ?? null;
       if(String(currentHostId || '')===String(payload.hostId) && (!Number.isFinite(payload.revision) || existing.revision===payload.revision)){
         return current;

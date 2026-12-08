@@ -2648,6 +2648,24 @@ class ChannelService {
       ]),
     );
 
+    // Determine the single authoritative channel Host:
+    // 1. The original channel creator (if still an active member)
+    // 2. Otherwise, the earliest active member with role === 'owner'
+    let hostUserId = null;
+    if (
+      creatorIdStr &&
+      members.some((m) => (m.userId?._id || m.userId)?.toString() === creatorIdStr)
+    ) {
+      hostUserId = creatorIdStr;
+    } else {
+      const owners = members
+        .filter((m) => m.userId && m.role === CHANNEL_MEMBER_ROLES.OWNER)
+        .sort((a, b) => new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0));
+      if (owners.length > 0) {
+        hostUserId = (owners[0].userId?._id || owners[0].userId).toString();
+      }
+    }
+
     const activeMembers = members
       .map((member) => {
         const user = member.userId;
@@ -2671,10 +2689,7 @@ class ChannelService {
           registrationStatus: "active",
           source: ["channel"],
           channelRole: member.role,
-          isHost: Boolean(
-            member.role === 'owner' ||
-            (creatorIdStr && user._id.toString() === creatorIdStr)
-          ),
+          isHost: Boolean(hostUserId && user._id.toString() === hostUserId),
           joinedAt: member.joinedAt,
         };
       })

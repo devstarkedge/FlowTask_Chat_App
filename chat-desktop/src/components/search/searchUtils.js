@@ -63,7 +63,10 @@ export function normalizeSearchMessage(message, fallbackChannel = null) {
       || author?.name
       || senderSnapshot?.name
       || 'Someone',
-    senderAvatar: message.senderAvatar || senderSnapshot?.avatar || author?.avatar || null,
+    senderAvatar:
+      message.senderAvatar
+      || (author && 'avatar' in author ? author.avatar : senderSnapshot?.avatar)
+      || null,
     snippet: message.snippet || stripMarkup(message.content || message.htmlContent || message.activityMeta?.taskTitle || ''),
     createdAt: message.createdAt || message.updatedAt || null,
     reasonLabel: message.reasonLabel || null,

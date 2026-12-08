@@ -695,8 +695,9 @@ function ThreadMessage({ message, isRoot = false, onForwardMessage }) {
   const authorName =
     message.authorId?.name || message.senderSnapshot?.name || "FlowTask Bot";
   const authorAvatar =
-    message.senderSnapshot?.avatar ||
-    (typeof message.authorId === "object" ? message.authorId?.avatar : null);
+    typeof message.authorId === "object" && message.authorId && "avatar" in message.authorId
+      ? message.authorId.avatar
+      : message.senderSnapshot?.avatar || null;
   const time = format(new Date(message.createdAt), "h:mm a");
   const isDeleted = message.isDeleted === true;
   const isPending = message.pending === true;
@@ -861,6 +862,7 @@ function ThreadMessage({ message, isRoot = false, onForwardMessage }) {
       <div className="thread-message__avatar">
         <Avatar
           member={{
+            ...(typeof message.authorId === "object" && message.authorId ? message.authorId : { _id: message.authorId }),
             name: authorName,
             avatar: authorAvatar,
             onlineStatus: "offline",

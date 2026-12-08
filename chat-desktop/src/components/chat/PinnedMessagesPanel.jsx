@@ -521,10 +521,9 @@ export default function PinnedMessagesPanel({ channelId, onClose }) {
                 const authorName =
                   msg.authorId?.name || msg.senderSnapshot?.name || "Unknown";
                 const authorAvatar =
-                  msg.senderSnapshot?.avatar ||
-                  (typeof msg.authorId === "object"
-                    ? msg.authorId?.avatar
-                    : null);
+                  typeof msg.authorId === "object" && msg.authorId && "avatar" in msg.authorId
+                    ? msg.authorId.avatar
+                    : msg.senderSnapshot?.avatar || null;
                 const time = formatDate(msg.createdAt);
                 const isUnpinning = unpinningId === msg._id;
                 const isOwn =
@@ -544,7 +543,11 @@ export default function PinnedMessagesPanel({ channelId, onClose }) {
                     {/* Author row */}
                     <div className="pm-card-author">
                       <Avatar
-                        member={{ name: authorName, avatar: authorAvatar }}
+                        member={{
+                          ...(typeof msg.authorId === "object" && msg.authorId ? msg.authorId : { _id: msg.authorId }),
+                          name: authorName,
+                          avatar: authorAvatar,
+                        }}
                         size={24}
                         showStatus={false}
                       />

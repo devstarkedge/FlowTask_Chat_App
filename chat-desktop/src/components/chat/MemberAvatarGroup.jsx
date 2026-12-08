@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useLiveProfileData } from '../../hooks/useLiveProfileData';
 import { usePresenceStore } from '../../stores/presenceStore';
+import { useAuthStore } from '../../stores/authStore';
 import { Bot } from 'lucide-react';
 
 const COLORS = [
@@ -19,7 +20,12 @@ function getColor(name) {
 
 function Avatar({ member, size = 28, showStatus = false }) {
   member = useLiveProfileData(member);
-  const safeMember = member || {};
+  const baseMember = member || {};
+  const targetId = baseMember._id || baseMember.id || baseMember.userId;
+  const currentUser = useAuthStore((state) =>
+    state.user?._id && targetId && String(state.user._id) === String(targetId) ? state.user : null
+  );
+  const safeMember = currentUser ? { ...baseMember, ...currentUser } : baseMember;
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
@@ -54,6 +60,7 @@ function Avatar({ member, size = 28, showStatus = false }) {
     <div className="relative inline-flex shrink-0 select-none">
       {showImage ? (
         <img
+          key={safeMember.avatar}
           src={safeMember.avatar}
           alt={safeMember.name || 'User avatar'}
           className="rounded-md object-cover"

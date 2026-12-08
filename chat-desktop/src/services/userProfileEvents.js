@@ -11,9 +11,11 @@ import { queryClient } from '../queries/queryClient';
 import { refreshCachedUserProfiles } from './messageCache';
 
 export function handleUserProfileUpdated(event) {
-  const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
-  if (!event?.workspaceId || String(event.workspaceId) !== String(workspaceId)) return;
-  if (!useUserProfileStore.getState().applyProfile(event)) return;
+  const activeWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId;
+  if (!event?.userId || !activeWorkspaceId) return;
+  if (event.workspaceId && String(event.workspaceId) !== String(activeWorkspaceId)) return;
+  const workspaceId = event.workspaceId || activeWorkspaceId;
+  if (!useUserProfileStore.getState().applyProfile({ ...event, workspaceId })) return;
   const profiles = useUserProfileStore.getState().profilesByWorkspace[workspaceId];
   queryClient.setQueriesData({ queryKey: ['reactionDetails'] }, (data) => {
     if (data?.workspaceId && String(data.workspaceId) !== String(workspaceId)) return data;

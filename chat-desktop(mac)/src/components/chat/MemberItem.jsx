@@ -10,7 +10,7 @@ export default function MemberItem({ member, isHost = false, onOpenProfile, canR
   const id = member?._id || member?.userId;
   const status = presenceMap[id] || presenceMap[member?.flowTaskUserId] || presenceMap[member?.chatUserId] || member?.onlineStatus || 'offline';
   const isOnline = status === 'online'
-  const effectiveIsHost = Boolean(isHost || member?.isHost || member?.channelRole === 'owner');
+  const effectiveIsHost = Boolean(isHost || member?.isHost);
   const displayRole = member.flowTaskRole || member.flowTaskAccess?.role || member.workspaceRole || member.role || member.channelRole;
 
   return (

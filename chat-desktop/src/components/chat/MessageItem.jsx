@@ -809,10 +809,11 @@ const MessageItem = memo(
     const authorName =
       message.authorId?.name || message.senderSnapshot?.name || "FlowTask Bot";
     const authorAvatar =
-      message.senderSnapshot?.avatar ||
-      (typeof message.authorId === "object" ? message.authorId?.avatar : null);
+      typeof message.authorId === "object" && message.authorId && "avatar" in message.authorId
+        ? message.authorId.avatar
+        : message.senderSnapshot?.avatar || null;
     const authorData =
-      typeof message.authorId === "object"
+      typeof message.authorId === "object" && message.authorId
         ? message.authorId
         : { _id: message.authorId, name: authorName, avatar: authorAvatar };
     const time = format(new Date(message.createdAt), "h:mm a");
@@ -1202,6 +1203,7 @@ let derivedAttachments = [];
               >
                 <Avatar
                   member={{
+                    ...(typeof authorData === "object" && authorData ? authorData : { _id: authorData }),
                     name: authorName,
                     avatar: authorAvatar,
                     onlineStatus: "offline",

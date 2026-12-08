@@ -395,8 +395,11 @@ export const userAPI = {
       headers: { "Content-Type": "multipart/form-data" },
     }),
   removeAvatar: () => api.delete("/users/avatar"), // DM contacts: merged FlowTask + ChatApp users with availability badges
-  getDMContacts: (search) =>
-    api.get("/users/dm-contacts", { params: { search } }),
+  getDMContacts: (search, config = {}) =>
+    api.get("/users/dm-contacts", {
+      ...config,
+      params: { ...(config?.params || {}), search },
+    }),
 };
 
 // DND / Pause Notifications

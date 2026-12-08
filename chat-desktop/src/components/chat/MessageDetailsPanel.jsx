@@ -138,7 +138,10 @@ export default function MessageDetailsPanel({ message, onClose, onForward }) {
 
   // Extract data from message object
   const authorName = msg.authorId?.name || msg.senderSnapshot?.name || "Unknown";
-  const authorAvatar = msg.senderSnapshot?.avatar || (typeof msg.authorId === "object" ? msg.authorId?.avatar : null);
+  const authorAvatar =
+    typeof msg.authorId === "object" && msg.authorId && "avatar" in msg.authorId
+      ? msg.authorId.avatar
+      : msg.senderSnapshot?.avatar || null;
   const createdAt = msg.createdAt;
   const updatedAt = msg.updatedAt;
   const isEdited = msg.isEdited === true;

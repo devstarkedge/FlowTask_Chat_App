@@ -138,7 +138,7 @@ const engine=createHuddleEngine({
     },
     attend:(id,userId)=>Huddle.updateOne({_id:id},{$addToSet:{attendees:userId}}),
     transferHost:async(id,fromHostId,toHostId)=>{
-      await Huddle.updateOne(
+      const updated=await Huddle.findOneAndUpdate(
         {
           _id:id,
           status:'active',
@@ -149,7 +149,11 @@ const engine=createHuddleEngine({
           ],
         },
         {$set:{hostId:toHostId}},
-      );
+        {returnDocument:'after'},
+      ).select('hostId startedBy').lean();
+      if(updated) return String(updated.hostId || updated.startedBy || toHostId);
+      const current=await Huddle.findOne({_id:id,status:'active'}).select('hostId startedBy').lean();
+      return current ? String(current.hostId || current.startedBy || toHostId) : String(toHostId);
     },
     notes:async(id,text,version)=>{
       const current=await Huddle.findOne({_id:id,status:'active',notesVersion:version}).select('notesMessageId').lean();

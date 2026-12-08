@@ -9,6 +9,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { usePresenceStore } from "../../stores/presenceStore";
 import { getDMPath } from "../../utils/chatRoutes";
 import { userAPI } from "../../services/api";
+import { handleUserProfileUpdated } from "../../services/userProfileEvents";
 import toast from "react-hot-toast";
 
 const KNOWN_WORKSPACE_ROLES = new Set(["owner", "admin", "member", "guest"]);
@@ -85,9 +86,18 @@ export default function ProfileSidePanel({ user, onClose }) {
       const updatedUser = res.data?.data || res.data?.user;
       const newAvatar = updatedUser?.avatar || res.data?.avatar;
       if (newAvatar) {
+        const currentUser = useAuthStore.getState().user;
         useAuthStore.setState((state) => ({
           user: { ...state.user, avatar: newAvatar, profilePicture: newAvatar },
         }));
+        if (currentUser?._id) {
+          handleUserProfileUpdated({
+            workspaceId: useWorkspaceStore.getState().activeWorkspaceId,
+            userId: String(currentUser._id),
+            updates: { avatar: newAvatar, name: currentUser.name },
+            profileUpdatedAt: new Date().toISOString(),
+          });
+        }
       }
       toast.success("Profile photo updated");
     } catch (err) {
@@ -103,9 +113,18 @@ export default function ProfileSidePanel({ user, onClose }) {
     setIsUploadingAvatar(true);
     try {
       await userAPI.removeAvatar();
+      const currentUser = useAuthStore.getState().user;
       useAuthStore.setState((state) => ({
         user: { ...state.user, avatar: null, profilePicture: null },
       }));
+      if (currentUser?._id) {
+        handleUserProfileUpdated({
+          workspaceId: useWorkspaceStore.getState().activeWorkspaceId,
+          userId: String(currentUser._id),
+          updates: { avatar: null, name: currentUser.name },
+          profileUpdatedAt: new Date().toISOString(),
+        });
+      }
       toast.success("Profile photo removed");
     } catch (err) {
       console.error("Failed to remove avatar:", err);

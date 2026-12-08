@@ -26,6 +26,29 @@ export const useHuddleStore=create((set,get)=>({
     set(current=>({byChannel:{...current.byChannel,[channelId]:snapshot},
       ...(ended?{session:null,busy:false,operation:null}: {})}));
   },
+  applyHostChange:(channelId,payload)=>{
+    if(!channelId || !payload?.hostId)return;
+    set(current=>{
+      const existing=current.byChannel[channelId];
+      if(!existing?.huddle)return current;
+      if(payload.huddleId && String(existing.huddle._id)!==String(payload.huddleId))return current;
+      if(Number.isFinite(existing.revision) && (!Number.isFinite(payload.revision) || existing.revision>payload.revision))return current;
+      const currentHostId=existing.huddle.hostId ?? existing.huddle.startedBy ?? null;
+      if(String(currentHostId || '')===String(payload.hostId) && (!Number.isFinite(payload.revision) || existing.revision===payload.revision)){
+        return current;
+      }
+      return {
+        byChannel:{
+          ...current.byChannel,
+          [channelId]:{
+            ...existing,
+            revision:Number.isFinite(payload.revision)?payload.revision:existing.revision,
+            huddle:{...existing.huddle,hostId:payload.hostId},
+          },
+        },
+      };
+    });
+  },
   load:async channelId=>{
     const epoch=generation;
     try {const data=await request('get',{channelId});if(epoch===generation){get().ingest(channelId,data);if(!get().session)set({error:null});}}

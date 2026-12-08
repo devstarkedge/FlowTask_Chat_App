@@ -34,7 +34,13 @@ export function projectUserProfiles(value, profiles) {
     if (value.type === 'user' && 'label' in value) assign('label', profile.name);
   }
   const author = lookup(value.authorId, profiles);
-  if (author && value.senderSnapshot && value.senderSnapshot.name !== author.name) assign('senderSnapshot', { ...value.senderSnapshot, name: author.name });
+  if (author && value.senderSnapshot) {
+    const nextName = author.name || value.senderSnapshot.name;
+    const nextAvatar = 'avatar' in author ? author.avatar : value.senderSnapshot.avatar;
+    if (value.senderSnapshot.name !== nextName || value.senderSnapshot.avatar !== nextAvatar) {
+      assign('senderSnapshot', { ...value.senderSnapshot, name: nextName, avatar: nextAvatar });
+    }
+  }
   const sender = lookup(value.senderId || (value.senderName ? value.authorId : null), profiles);
   if (sender) {
     if ('senderName' in value) assign('senderName', sender.name);

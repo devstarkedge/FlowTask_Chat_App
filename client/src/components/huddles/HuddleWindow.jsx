@@ -1,4 +1,4 @@
-import {huddlePeople} from '../../features/huddle/utils/huddlePeople';
+import {huddlePeople,isHuddleHostParticipant} from '../../features/huddle/utils/huddlePeople';
 import {screenShareViews} from '../../features/huddle/utils/screenShareViews';
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -25,14 +25,14 @@ function CameraVideo({stream,self}) {
   useEffect(()=>{const video=ref.current;if(!video)return;video.muted=Boolean(self);video.srcObject=stream;video.play().catch(()=>{});return()=>{video.pause();video.srcObject=null;};},[stream,self]);
   return <video ref={ref} autoPlay playsInline muted={Boolean(self)} style={self?{transform:'scaleX(-1)'}:undefined} className="huddle-camera-video" aria-label={self?'Your camera':'Participant camera'}/>;
 }
-function ParticipantTile({name,avatar,muted,self,camera,speaking,handRaised}) {
+function ParticipantTile({name,avatar,muted,self,isHost,camera,speaking,handRaised}) {
   const [failed,setFailed]=useState(false);
   const url=typeof avatar==='string'?avatar:avatar?.url;
   useEffect(()=>setFailed(false),[url]);
   return <div className={`huddle-participant-tile${url && !failed?' has-photo':''}${camera?' has-camera':''}${speaking && !muted?' is-speaking':''}`}>
     {camera?<CameraVideo stream={camera} self={self}/>:url && !failed?<img src={url} alt={name} onError={()=>setFailed(true)}/>:<span className="huddle-avatar-letter">{(name || '?').trim().slice(0,1).toUpperCase()}</span>}
     {handRaised && <span className="huddle-participant-hand" role="img" aria-label={`${name || 'Participant'} has raised a hand`} title={`${name || 'Participant'} has raised a hand`}><Hand size={16} aria-hidden="true"/></span>}
-    <span className="huddle-participant-name">{name}{self?' (you)':''}</span>
+    <span className="huddle-participant-name"><span className="huddle-participant-name-text">{name}{self?' (you)':''}</span>{isHost && <span className="huddle-host-badge" data-testid={`huddle-host-badge-${name || 'participant'}`}>Host</span>}</span>
     <div className="huddle-preview-icons"><span>{muted?<MicOff size={18}/>:<Mic size={18}/>}</span><span title={camera?"Camera is on":"Camera is off"}>{camera?<Video size={18}/>:<VideoOff size={18}/>}</span></div>
   </div>;
 }
@@ -116,7 +116,7 @@ export default function HuddleWindow() {
       <div className="huddle-call-layout">
       <div className="huddle-preview-card">
         <div className={`huddle-participant-grid${people.length>1?' has-peers':''}`}>
-          {people.map(person=><ParticipantTile key={person.id} handRaised={person.handRaised} speaking={audio.speakingSessions?.[person.id]} name={person.name} avatar={person.avatar} self={person.id===session?.id || (!joined && String(person.userId)===String(user._id))} muted={person.id===session?.id || !joined?muted:person.muted} camera={person.id===session?.id?audio.localCameraStream:person.cameraOn?audio.remoteCameraStreams?.[person.id]:null}/>) }
+          {people.map(person=><ParticipantTile key={person.id} handRaised={person.handRaised} speaking={audio.speakingSessions?.[person.id]} name={person.name} avatar={person.avatar} isHost={isHuddleHostParticipant(person,state?.huddle)} self={person.id===session?.id || (!joined && String(person.userId)===String(user._id))} muted={person.id===session?.id || !joined?muted:person.muted} camera={person.id===session?.id?audio.localCameraStream:person.cameraOn?audio.remoteCameraStreams?.[person.id]:null}/>) }
         </div>
         {sharing && sharingFooter?createPortal(deviceControls,sharingFooter):deviceControls}
       </div>
@@ -136,7 +136,7 @@ export default function HuddleWindow() {
       {sharing && <div className="huddle-sharing-footer" ref={setSharingFooter}/> }
       {!joined && <button className="huddle-footer-action" onClick={closePanel} disabled={busy}><span className="huddle-action-icon huddle-action-cancel"><X size={23}/></span><span>Cancel</span></button>}
       <button className="huddle-footer-action huddle-primary-action" disabled={busy || (!joined && status!=='connected') || Boolean(otherSession)} onClick={()=>joined?leaveHuddle():state?.huddle?joinHuddle({conversationId:panel.channelId}):startHuddle({conversationId:panel.channelId})}><span className={`huddle-action-icon${joined?' huddle-action-leave':''}`}>{joined?<PhoneOff size={23}/>:<Headphones size={24}/>}</span><span>{busy?'Connecting…':joined?'Leave Huddle':state?.huddle?'Join Huddle':'Start Huddle'}</span></button>
-      {joined && String(state?.huddle?.startedBy)===String(user._id) && <button className="huddle-end-action" onClick={endHuddle} disabled={busy}>End for everyone</button>}
+      {joined && isHuddleHostParticipant({userId:user?._id},state?.huddle) && <button className="huddle-end-action" onClick={endHuddle} disabled={busy}>End for everyone</button>}
     </footer>
   </aside>;
   return popout.host?<>{createPortal(content,popout.host)}<button className="huddle-minimized" onClick={popout.restore}><Headphones size={18}/>Open Huddle</button></>:content;

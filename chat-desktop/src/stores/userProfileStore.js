@@ -32,13 +32,25 @@ export const useUserProfileStore = create(
         });
       },
       applyProfile: ({ workspaceId, userId, flowTaskUserId, updates, profileUpdatedAt }) => {
-        if (!workspaceId || !userId || !updates?.name) return false;
+        if (!workspaceId || !userId || !updates || typeof updates !== 'object') return false;
+        const hasKnownField = ['name', 'avatar', 'email', 'profilePicture'].some((k) => k in updates);
+        if (!hasKnownField) return false;
         let applied = false;
         set((state) => {
           const profiles = state.profilesByWorkspace[workspaceId] || {};
           const current = profiles[userId];
-          if (current?.profileUpdatedAt && (!profileUpdatedAt || new Date(profileUpdatedAt) < new Date(current.profileUpdatedAt))) return state;
-          const profile = { ...(current || {}), ...updates, _id: userId, flowTaskUserId: flowTaskUserId || current?.flowTaskUserId, profileUpdatedAt };
+          if (current?.profileUpdatedAt && profileUpdatedAt && new Date(profileUpdatedAt) < new Date(current.profileUpdatedAt)) return state;
+          const nextUpdates = { ...updates };
+          if ('avatar' in nextUpdates && !('profilePicture' in nextUpdates)) {
+            nextUpdates.profilePicture = nextUpdates.avatar;
+          }
+          const profile = {
+            ...(current || {}),
+            ...nextUpdates,
+            _id: userId,
+            flowTaskUserId: flowTaskUserId || current?.flowTaskUserId,
+            profileUpdatedAt: profileUpdatedAt || current?.profileUpdatedAt || null,
+          };
           applied = true;
           return { profilesByWorkspace: { ...state.profilesByWorkspace, [workspaceId]: {
             ...profiles, [userId]: profile, ...(flowTaskUserId ? { [flowTaskUserId]: profile } : {}),

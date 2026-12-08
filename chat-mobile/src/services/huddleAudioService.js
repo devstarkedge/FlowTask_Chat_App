@@ -81,14 +81,17 @@ function scheduleRenewal(expiresAt,renewAfterMs) {
     try {
       const config=await audioRequest('audio-config',{channelId:context.channelId});
       if(epoch!==audioEpoch || controller?.context?.sessionId!==context.sessionId)return;
+      if(useHuddleAudioStore.getState().error)update({error:null,errorCode:null});
       await controller.updateConfiguration(config);scheduleRenewal(config.mediaExpiresAt || config.expiresAt,config.mediaRenewAfterMs);
     } catch(error){
       if(epoch!==audioEpoch || controller?.context?.sessionId!==context.sessionId)return;
-      update({error:error.message});
       // A single lost renewal response must not strand a still-valid media
       // lease. Never extend authorization locally or retry revoked access.
-      if(!['FORBIDDEN','NOT_FOUND','UNAUTHORIZED'].includes(error.code) && Number.isFinite(expiresAt) && Date.now()<expiresAt*1000-2000) {
+      const stillValid=!['FORBIDDEN','NOT_FOUND','UNAUTHORIZED'].includes(error.code) && Number.isFinite(expiresAt) && Date.now()<expiresAt*1000-2000;
+      if(stillValid) {
         scheduleRenewal(expiresAt,2000);
+      } else {
+        update({error:error.message,errorCode:error.code});
       }
     }
   },Number.isFinite(renewAfterMs)?Math.max(1000,Math.min(renewAfterMs,40000)):Math.max(1000,(expiresAt-Math.floor(Date.now()/1000)-20)*1000));

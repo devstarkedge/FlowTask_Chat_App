@@ -7,6 +7,27 @@ const GRACE=30000, RECONNECT_GRACE=300000, LEASE=60000;
 const publicState = state => ({huddle:state.huddle, revision:state.revision,
   ...(state.notesDocument?{notesDocument:state.notesDocument}:{}),
   participants:state.participants.map(({secret,socketId,expiresAt,...profile})=>profile)});
+function nextJoinSequence(state) {
+  const maxSeq=state.participants.reduce(
+    (max,p)=>Number.isFinite(p.joinSeq) && p.joinSeq>max?p.joinSeq:max,
+    Number.isFinite(state.nextJoinSeq)?state.nextJoinSeq:0,
+  );
+  state.nextJoinSeq=maxSeq+1;
+  return state.nextJoinSeq;
+}
+function selectNextHostParticipant(participants=[]) {
+  const eligible=participants.filter(p=>p && p.connection==='connected' && p.userId);
+  if(!eligible.length)return null;
+  eligible.sort((a,b)=>{
+    const aSeq=Number.isFinite(a.joinSeq)?a.joinSeq:Number.POSITIVE_INFINITY;
+    const bSeq=Number.isFinite(b.joinSeq)?b.joinSeq:Number.POSITIVE_INFINITY;
+    if(aSeq!==bSeq)return aSeq-bSeq;
+    const aJoined=Number.isFinite(a.joinedAt)?a.joinedAt:Number.POSITIVE_INFINITY;
+    const bJoined=Number.isFinite(b.joinedAt)?b.joinedAt:Number.POSITIVE_INFINITY;
+    return aJoined-bJoined;
+  });
+  return eligible[0];
+}
 function membershipError(error,state,context,cached,reason){
   const own=state.participants.filter(p=>p.userId===String(context.user._id));
   const sender=own.find(p=>p.socketId===context.socketId);
@@ -52,7 +73,8 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
         {huddle:active,participants:[],revision:Math.max(cached?.revision || 0,now()*1000),emptySince:now()};
       const previousHuddleId=cached?.huddle?._id || active?._id;
       let endingReason='RECORD_ALREADY_ENDED';
-      const publicationState=()=>({...publicState(state),...(!state.huddle && previousHuddleId?{endedHuddleId:previousHuddleId,endedReason:endingReason,triggerAction:action}:{})});
+      let hostTransfer=null;
+      const publicationState=()=>({...publicState(state),...(hostTransfer?{hostTransfer}:{}),...(!state.huddle && previousHuddleId?{endedHuddleId:previousHuddleId,endedReason:endingReason,triggerAction:action}:{})});
       // A record ended outside this presence snapshot must also remove the
       // active strip for subscribers, including when discovered by a get.
       let changed=Boolean(cached?.huddle && String(cached.huddle._id)!==String(active?._id));
@@ -67,7 +89,7 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
           if(state.participants.length>=mediaCapacity())throw new ValidationError('Huddle participant limit reached');
           retained={id:input.sessionId,secret:input.secret,userId:String(context.user._id),name:context.user.name,
             avatar:context.user.avatar || null,socketId:context.socketId,connection:'reconnecting',audioReady:false,
-            mediaId:null,muted:true,screenSharing:false,cameraOn:false};
+            mediaId:null,muted:true,screenSharing:false,cameraOn:false,joinedAt:now(),joinSeq:nextJoinSequence(state)};
           state.participants.push(retained);changed=true;
         }
         if(retained.userId===String(context.user._id) && retained.secret===input.secret)retained.expiresAt=now()+LEASE;
@@ -144,7 +166,7 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
         }
         if(!participant) {
           if(state.participants.length>=mediaCapacity()) throw new ValidationError('Huddle participant limit reached');
-          participant={id:randomUUID(),secret:randomUUID(),userId:String(context.user._id),name:context.user.name,avatar:context.user.avatar || null};
+          participant={id:randomUUID(),secret:randomUUID(),userId:String(context.user._id),name:context.user.name,avatar:context.user.avatar || null,joinedAt:now(),joinSeq:nextJoinSequence(state)};
           state.participants.push(participant); changed=true;
         }
         if(participant.connection!=='connected') changed=true;
@@ -230,9 +252,25 @@ export function createHuddleEngine({authorize,repository,presence,publish,notify
           }
         } else if(action==='heartbeat') throw membershipError(new NotFoundError('Huddle participant'),state,context,cached);
       } else if(action==='end') {
-        if(state.huddle && String(state.huddle.startedBy)!==String(context.user._id) && !['owner','admin'].includes(context.membership.role)) throw new ForbiddenError('Only the starter or workspace owner/admin can end this huddle');
+        const currentHostId=state.huddle?.hostId || state.huddle?.startedBy;
+        if(state.huddle && String(currentHostId)!==String(context.user._id) && !['owner','admin'].includes(context.membership.role)) throw new ForbiddenError('Only the host or workspace owner/admin can end this huddle');
         if(state.huddle) await repository.end(state.huddle._id);
         state.huddle=null; state.participants=[]; changed=true;endingReason='EXPLICIT_END';
+      }
+      if(state.huddle) {
+        const currentHostId=String(state.huddle.hostId || state.huddle.startedBy || '');
+        if(!state.huddle.hostId && currentHostId) state.huddle.hostId=currentHostId;
+        const hostConnected=currentHostId && state.participants.some(p=>String(p.userId)===currentHostId && p.connection==='connected');
+        if(!hostConnected) {
+          const nextHost=selectNextHostParticipant(state.participants);
+          if(nextHost && String(nextHost.userId)!==currentHostId) {
+            const newHostId=String(nextHost.userId);
+            if(repository.transferHost) await repository.transferHost(state.huddle._id,currentHostId,newHostId);
+            state.huddle.hostId=newHostId;
+            hostTransfer={previousHostId:currentHostId,hostId:newHostId,reason:action};
+            changed=true;
+          }
+        }
       }
       if(!state.participants.length && state.emptySince===null) state.emptySince=now();
       if(changed) state.revision=Math.max(state.revision+1,now()*1000);

@@ -22,7 +22,7 @@ function normalizeUserId(value) {
 }
 
 export function getHuddleHostId(huddle) {
-  return normalizeUserId(huddle?.startedBy);
+  return normalizeUserId(huddle?.hostId) ?? normalizeUserId(huddle?.startedBy);
 }
 
 export function isHuddleHostParticipant(participant, huddle) {

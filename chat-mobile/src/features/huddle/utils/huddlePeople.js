@@ -118,16 +118,17 @@ function normalizeUserId(value) {
 }
 
 /**
- * Extract the normalized creator user ID from a huddle/call record.
- * Returns null when host metadata is missing or not yet available.
+ * Extract the normalized current host user ID from a huddle/call record.
+ * Prefers authoritative server-synced `hostId`, falling back to `startedBy`
+ * when `hostId` is not yet present on older payloads.
  */
 export function getHuddleHostId(huddle) {
-  return normalizeUserId(huddle?.startedBy);
+  return normalizeUserId(huddle?.hostId) ?? normalizeUserId(huddle?.startedBy);
 }
 
 /**
  * Determine whether a call participant is the host by comparing user IDs
- * against huddle.startedBy (never by array position or display name).
+ * against the authoritative host ID (never by array position or display name).
  */
 export function isHuddleHostParticipant(participant, huddle) {
   const hostId = getHuddleHostId(huddle);

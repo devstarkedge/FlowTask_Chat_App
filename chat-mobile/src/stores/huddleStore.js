@@ -6,11 +6,19 @@ import {huddleLogger} from '../features/huddle/utils/huddle.logger';
 
 let generation=0,identityGeneration=0,pendingOperation=null;
 const pendingLeaves=new Map();
-function leaveRemotely(channelId,epoch,onState,registration) {
+const deferredLeaves=new Map();
+const pendingLoads=new Map();
+function leaveRemotely(channelId,epoch,onState,registration,sessionId) {
   const identity=identityGeneration;
   const ready=registration?Promise.resolve(registration).catch(()=>{}):Promise.resolve();
-  const pending=ready.then(()=>identity===identityGeneration?request('leave',{channelId}):null)
-    .then(data=>{if(data && epoch===generation)onState(data);}).catch(()=>{});
+  const payload={channelId,...(sessionId?{sessionId}:{})};
+  const pending=ready.then(()=>identity===identityGeneration?request('leave',payload):null)
+    .then(data=>{deferredLeaves.delete(channelId);if(data && epoch===generation)onState(data);})
+    .catch(error=>{
+      if(identity===identityGeneration && error?.code==='NETWORK_DISCONNECTED') {
+        deferredLeaves.set(channelId,{sessionId,epoch,onState});
+      }
+    });
   pendingLeaves.set(channelId,pending);
   pending.finally(()=>{if(pendingLeaves.get(channelId)===pending)pendingLeaves.delete(channelId);});
   return pending;
@@ -29,25 +37,72 @@ export const useHuddleStore=create((set,get)=>({
     const ended=get().session?.channelId===channelId && !state.huddle;
     if(ended){generation++;pendingOperation=null;stopHuddleAudio();closeChannelPanel(channelId);}
     const {session:credentials,...snapshot}=state;
+    const clearTransientError=Boolean(state.huddle && ['SIGNALING_FAILED','NETWORK_DISCONNECTED'].includes(get().errorCode));
     set(current=>({byChannel:{...current.byChannel,[channelId]:snapshot},
+      ...(clearTransientError?{error:null,errorCode:null}:{}),
       ...(ended?{session:null,busy:false,operation:null}: {})}));
   },
+  applyHostChange:(channelId,payload)=>{
+    if(!channelId || !payload?.hostId)return;
+    set(current=>{
+      const existing=current.byChannel[channelId];
+      if(!existing?.huddle)return current;
+      if(payload.huddleId && String(existing.huddle._id)!==String(payload.huddleId))return current;
+      if(Number.isFinite(payload.revision) && Number.isFinite(existing.revision) && existing.revision>payload.revision)return current;
+      const currentHostId=existing.huddle.hostId ?? existing.huddle.startedBy ?? null;
+      if(String(currentHostId || '')===String(payload.hostId) && (!Number.isFinite(payload.revision) || existing.revision===payload.revision)){
+        return current;
+      }
+      return {
+        byChannel:{
+          ...current.byChannel,
+          [channelId]:{
+            ...existing,
+            revision:Number.isFinite(payload.revision)?payload.revision:existing.revision,
+            huddle:{...existing.huddle,hostId:payload.hostId},
+          },
+        },
+      };
+    });
+  },
   load:async channelId=>{
+    if(!channelId)return;
+    const cached=get().byChannel[channelId];
+    if(get().session?.channelId===channelId && cached?.huddle)return cached;
     const epoch=generation;
-    try {const data=await request('get',{channelId});if(epoch===generation){get().ingest(channelId,data);if(!get().session)set({error:null});}}
-    catch(error){if(epoch===generation)set({error:error.message});}
+    const key=`${epoch}:${channelId}`;
+    const pending=pendingLoads.get(key);
+    if(pending)return pending;
+    const requestPromise=(async()=>{
+      try {
+        const data=await request('get',{channelId});
+        if(epoch===generation){get().ingest(channelId,data);if(!get().session)set({error:null,errorCode:null});}
+        return data;
+      } catch(error) {
+        const transient=['SIGNALING_FAILED','NETWORK_DISCONNECTED'].includes(error?.code);
+        const joined=get().session?.channelId===channelId;
+        if(epoch===generation && !(joined && transient)) {
+          set({error:error.message,errorCode:error.code || 'SIGNALING_FAILED'});
+        }
+      } finally {
+        if(pendingLoads.get(key)===requestPromise)pendingLoads.delete(key);
+      }
+    })();
+    pendingLoads.set(key,requestPromise);
+    return requestPromise;
   },
   act:async(action,channelId,extra={})=>{
     // Leave cancels capture immediately, including while the permission prompt
     // or lifecycle acknowledgement is pending. Remote cleanup follows admission.
     if(action==='leave' && (get().session?.channelId===channelId || pendingOperation?.channelId===channelId)) {
       const registration=pendingOperation?.registration;
+      const sessionId=get().session?.id;
       generation++;pendingOperation=null;
       const epoch=generation;
       stopHuddleAudio();set({session:null,busy:false,operation:null,error:null,errorCode:null});
       closeChannelPanel(channelId);
       huddleLogger.debug('LEAVE');
-      leaveRemotely(channelId,epoch,data=>{if(!get().session)get().ingest(channelId,data);},registration);
+      leaveRemotely(channelId,epoch,data=>{if(!get().session)get().ingest(channelId,data);},registration,sessionId);
       return;
     }
     if(action==='leave' || get().busy)return;
@@ -125,17 +180,32 @@ export const useHuddleStore=create((set,get)=>({
       const data=await request('heartbeat',{channelId:current.channelId});
       if(epoch!==generation || get().session?.id!==current.id)return;
       get().ingest(current.channelId,data);
+      if(['SIGNALING_FAILED','NETWORK_DISCONNECTED'].includes(get().errorCode))set({error:null,errorCode:null});
       return data.participants?.some(p=>p.id===current.id && p.connection==='connected')===true;
     }
     catch(error){
       const revoked=['FORBIDDEN','UNAUTHORIZED'].includes(error.code);
+      const transient=['SIGNALING_FAILED','NETWORK_DISCONNECTED'].includes(error.code);
       if(epoch===generation && get().session?.id===current.id){
-        set({error:error.message,...(revoked?{session:null}: {})});
-        if(revoked)closeChannelPanel(current.channelId);
+        if(revoked){
+          set({error:error.message,errorCode:error.code,session:null});
+          closeChannelPanel(current.channelId);
+        } else if(!transient) {
+          set({error:error.message,errorCode:error.code || 'SIGNALING_FAILED'});
+        }
       }
       // Missing heartbeat membership needs a secret-checked resume before we
       // decide that the meeting/session is genuinely gone.
       return error.code==='NOT_FOUND'?false:undefined;
+    }
+  },
+  flushPendingLeaves:()=>{
+    if(!deferredLeaves.size)return;
+    const entries=[...deferredLeaves.entries()];
+    deferredLeaves.clear();
+    for(const [channelId,entry] of entries){
+      if(get().session?.channelId===channelId)continue;
+      leaveRemotely(channelId,entry.epoch,entry.onState,null,entry.sessionId);
     }
   },
   expireNetworkSession:id=>{
@@ -145,5 +215,5 @@ export const useHuddleStore=create((set,get)=>({
     closeChannelPanel(current.channelId);
     leaveRemotely(current.channelId,generation,data=>{if(!get().session)get().ingest(current.channelId,data);});
   },
-  reset:()=>{generation++;identityGeneration++;pendingOperation=null;pendingLeaves.clear();stopHuddleAudio();useHuddleUiStore.getState().closePanel();set({byChannel:{},session:null,busy:false,operation:null,error:null,errorCode:null});},
+  reset:()=>{generation++;identityGeneration++;pendingOperation=null;pendingLeaves.clear();deferredLeaves.clear();stopHuddleAudio();useHuddleUiStore.getState().closePanel();set({byChannel:{},session:null,busy:false,operation:null,error:null,errorCode:null});},
 }));

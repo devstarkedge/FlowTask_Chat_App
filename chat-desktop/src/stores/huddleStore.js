@@ -2,7 +2,16 @@ import {create} from 'zustand';
 import {sendHuddleRequest as request} from '../services/huddleRequest';
 import {startHuddleAudio,stopHuddleAudio} from '../services/huddleAudioService';
 import {useHuddleUiStore} from './huddleUiStore';
+import {useHuddleAudioStore} from './huddleAudioStore';
 import {huddleLogger} from '../features/huddle/utils/huddle.logger';
+
+function isTransientHuddleError(error) {
+  if(!error)return false;
+  if(['MIC_PERMISSION_DENIED','MEDIA_DEVICE_NOT_FOUND','MEDIA_DEVICE_UNAVAILABLE','FORBIDDEN','NOT_FOUND','UNAUTHORIZED','HUDDLE_ALREADY_ENDED'].includes(error.code))return false;
+  if(error.code==='NETWORK_DISCONNECTED')return true;
+  if(error.code==='SIGNALING_FAILED')return /timed out|timeout|network|disconnect|connection|unavailable/i.test(error.message || '');
+  return false;
+}
 
 let generation=0,identityGeneration=0,pendingOperation=null;
 const pendingLeaves=new Map();
@@ -23,6 +32,7 @@ function closeChannelPanel(channelId) {
 }
 export const useHuddleStore=create((set,get)=>({
   byChannel:{},session:null,busy:false,operation:null,error:null,errorCode:null,
+  clearError:()=>set({error:null,errorCode:null}),
   ingest:(channelId,state)=>{
     const previous=get().byChannel[channelId];
     if(previous && previous.revision>state.revision)return;
@@ -31,6 +41,29 @@ export const useHuddleStore=create((set,get)=>({
     const {session:credentials,...snapshot}=state;
     set(current=>({byChannel:{...current.byChannel,[channelId]:snapshot},
       ...(ended?{session:null,busy:false,operation:null}: {})}));
+  },
+  applyHostChange:(channelId,payload)=>{
+    if(!channelId || !payload?.hostId)return;
+    set(current=>{
+      const existing=current.byChannel[channelId];
+      if(!existing?.huddle)return current;
+      if(payload.huddleId && String(existing.huddle._id)!==String(payload.huddleId))return current;
+      if(Number.isFinite(payload.revision) && Number.isFinite(existing.revision) && existing.revision>payload.revision)return current;
+      const currentHostId=existing.huddle.hostId ?? existing.huddle.startedBy ?? null;
+      if(String(currentHostId || '')===String(payload.hostId) && (!Number.isFinite(payload.revision) || existing.revision===payload.revision)){
+        return current;
+      }
+      return {
+        byChannel:{
+          ...current.byChannel,
+          [channelId]:{
+            ...existing,
+            revision:Number.isFinite(payload.revision)?payload.revision:existing.revision,
+            huddle:{...existing.huddle,hostId:payload.hostId},
+          },
+        },
+      };
+    });
   },
   load:async channelId=>{
     const epoch=generation;
@@ -80,7 +113,15 @@ export const useHuddleStore=create((set,get)=>({
         const session={...data.session,channelId};set({session});
         try {await startHuddleAudio(channelId,session);}
         catch(error) {
-          if(epoch===generation){try {await request('leave',{channelId});}catch(cleanupError){error.message+=` Session cleanup is pending: ${cleanupError.message}`;}set({session:null});}
+          if(epoch!==generation || get().session?.id!==session.id)return;
+          const audioConnection=useHuddleAudioStore.getState().connection;
+          if(['connected','waiting'].includes(audioConnection))return;
+          if(isTransientHuddleError(error) && get().byChannel[channelId]?.huddle) {
+            set({error:error.message,errorCode:error.code || 'SIGNALING_FAILED'});
+            return;
+          }
+          try {await request('leave',{channelId});}catch(cleanupError){error.message+=` Session cleanup is pending: ${cleanupError.message}`;}
+          set({session:null});
           throw error;
         }
       }

@@ -172,7 +172,14 @@ export class HuddleAudioController {
       huddleLogger.debug(signal.description?.type?.toUpperCase() || 'ICE_SENT',{participantId:peer.id});
       await this.send('signal',{channelId:context.channelId,huddleId:context.huddleId,targetSessionId:peer.id,
         fromMediaId:context.mediaId,toMediaId:peer.mediaId,signal});
-    }).catch(error=>this.fail(peer,error));
+    }).catch(error=>{
+      const transient=['SIGNALING_FAILED','NETWORK_DISCONNECTED'].includes(error?.code);
+      if(transient && (!signal.description || peer.pc.connectionState==='connected')){
+        huddleLogger.debug('SIGNAL_TRANSIENT_ERROR',{participantId:peer.id,code:error.code,message:error.message});
+        return;
+      }
+      this.fail(peer,error);
+    });
   }
 
   receive(message) {
@@ -364,6 +371,7 @@ export class HuddleAudioController {
     for(const collection of [this.remoteAudio,this.remoteCameras,this.remoteScreens]) {
       const stream=collection.get(peer.id);
       stream?.getTracks?.().forEach(track=>{track.onended=null;});
+      releaseStream(stream,false);
       collection.delete(peer.id);this.publishRemote(collection);
     }
   }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
+  ActivityIndicator,
   AppState,
   Image,
   Modal,
@@ -275,7 +276,7 @@ function MoreActionsSheet({
   onToggleNotes,
   onToggleReactions,
   reactionsOpen,
-  onInvite,
+  onAddPeople,
   onShareLink,
 }) {
   const insets = useSafeAreaInsets();
@@ -374,20 +375,20 @@ function MoreActionsSheet({
               </View>
             </Pressable>
 
-            {/* Invite */}
+            {/* Add people */}
             <Pressable
               style={styles.sheetItem}
               onPress={() => {
                 onClose();
-                onInvite();
+                onAddPeople();
               }}
             >
               <View style={styles.sheetIconWrap}>
                 <UserPlus size={20} color="#34D399" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sheetItemTitle}>Invite participants</Text>
-                <Text style={styles.sheetItemDesc}>Notify workspace members to join this huddle</Text>
+                <Text style={styles.sheetItemTitle}>Add people</Text>
+                <Text style={styles.sheetItemDesc}>Search and add teammates to this huddle</Text>
               </View>
             </Pressable>
 
@@ -461,6 +462,8 @@ export default function HuddleOverlay() {
   const state = useHuddleStore(s => s.byChannel[panel?.channelId || s.session?.channelId]);
   const audio = useHuddleAudioStore();
   const invitations = useHuddleUiStore(s => s.invitations);
+  const activeWorkspaceId = useWorkspaceStore(s => s.activeWorkspaceId);
+  const currentWorkspaceId = panel?.workspaceId || state?.huddle?.workspaceId || activeWorkspaceId;
 
   const [now, setNow] = useState(Date.now());
   const [appState, setAppState] = useState(AppState.currentState);
@@ -470,6 +473,13 @@ export default function HuddleOverlay() {
   const speaker = Boolean(audio.speaker);
   const [screenFullscreen, setScreenFullscreen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [addPeopleOpen, setAddPeopleOpen] = useState(false);
+  const [addPeopleQuery, setAddPeopleQuery] = useState('');
+  const [addPeopleContacts, setAddPeopleContacts] = useState([]);
+  const [addPeopleLoading, setAddPeopleLoading] = useState(false);
+  const [addPeopleLoadError, setAddPeopleLoadError] = useState('');
+  const [addPeopleReloadKey, setAddPeopleReloadKey] = useState(0);
+  const [addPeopleBusy, setAddPeopleBusy] = useState(false);
   const [showReactionsBar, setShowReactionsBar] = useState(true);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [failedAvatars, setFailedAvatars] = useState({});
@@ -566,16 +576,92 @@ export default function HuddleOverlay() {
     Share.share({ message: url }).catch(e => setInviteError(e.message));
   };
 
-  const handleInvite = () => {
-    const channelId = session?.channelId || panel?.channelId;
-    sendHuddleRequest('invite', { channelId })
-      .then(data => {
-        const msg = data.invitation?.error || `Invited ${data.invitation?.sent || 0} participants`;
-        setInviteError(msg);
-        Toast.show({ type: 'info', text1: msg });
-      })
-      .catch(e => setInviteError(e.message));
+  const closeAddPeople = () => {
+    setAddPeopleOpen(false);
+    setAddPeopleQuery('');
+    setAddPeopleLoadError('');
   };
+
+  const handleAddPerson = (contact) => {
+    const targetId = contact?.chatUserId || contact?._id;
+    const channelId = session?.channelId || panel?.channelId;
+    if (!targetId || !channelId || addPeopleBusy) return;
+    setAddPeopleBusy(true);
+    sendHuddleRequest('invite', { channelId, targetUserIds: [targetId] })
+      .then(data => {
+        const msg = data.invitation?.error || (data.invitation?.sent ? `Invited ${contact.name || 'teammate'}` : `${contact.name || 'Teammate'} could not be notified`);
+        Toast.show({ type: 'info', text1: msg });
+        closeAddPeople();
+      })
+      .catch(e => setInviteError(e.message))
+      .finally(() => setAddPeopleBusy(false));
+  };
+
+  useEffect(() => {
+    setAddPeopleContacts([]);
+    setAddPeopleQuery('');
+    setAddPeopleLoadError('');
+  }, [currentWorkspaceId]);
+
+  useEffect(() => {
+    if (!addPeopleOpen) return;
+    if (!currentWorkspaceId) {
+      setAddPeopleContacts([]);
+      setAddPeopleLoading(false);
+      setAddPeopleLoadError('No active workspace selected');
+      return;
+    }
+    let active = true;
+    setAddPeopleLoading(true);
+    setAddPeopleLoadError('');
+    const { workspaceAPI } = require('../../../services/api');
+    workspaceAPI.getMembers(
+      currentWorkspaceId,
+      { limit: 1000 },
+      { headers: { 'X-Workspace-Id': currentWorkspaceId } }
+    )
+      .then(res => {
+        if (!active) return;
+        const fetchedData = res.data?.data ?? res.data;
+        const rawMembers = Array.isArray(fetchedData)
+          ? fetchedData
+          : Array.isArray(fetchedData?.members)
+          ? fetchedData.members
+          : [];
+        const selfId = user?._id ? String(user._id) : null;
+        const normalized = rawMembers
+          .map(m => {
+            if (!m || m.isActive === false) return null;
+            const profile = m.userId && typeof m.userId === 'object' ? m.userId : m;
+            if (!profile || profile.isActive === false) return null;
+            const memberId = profile._id || m.userId || m._id;
+            if (!memberId) return null;
+            const idStr = String(memberId);
+            if (selfId && idStr === selfId) return null;
+            return {
+              _id: idStr,
+              chatUserId: idStr,
+              name: profile.name || m.name || profile.email || 'Member',
+              email: profile.email || m.email || '',
+              avatar: profile.avatar || m.avatar || null,
+              onlineStatus: profile.onlineStatus || m.onlineStatus || 'offline',
+              role: m.role || 'member',
+            };
+          })
+          .filter(Boolean)
+          .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        setAddPeopleContacts(normalized);
+      })
+      .catch(err => {
+        if (!active) return;
+        setAddPeopleContacts([]);
+        setAddPeopleLoadError(err?.userMessage || err?.message || 'Unable to load workspace members');
+      })
+      .finally(() => {
+        if (active) setAddPeopleLoading(false);
+      });
+    return () => { active = false; };
+  }, [addPeopleOpen, currentWorkspaceId, addPeopleReloadKey, user?._id]);
 
   if (!user) return null;
 
@@ -748,9 +834,15 @@ export default function HuddleOverlay() {
         visible={Boolean(panel) && !invitation}
         animationType="slide"
         presentationStyle="fullScreen"
-        onRequestClose={() =>
-          screenFullscreen ? setScreenFullscreen(false) : useHuddleUiStore.getState().closePanel()
-        }
+        onRequestClose={() => {
+          if (addPeopleOpen) {
+            closeAddPeople();
+          } else if (screenFullscreen) {
+            setScreenFullscreen(false);
+          } else {
+            useHuddleUiStore.getState().closePanel();
+          }
+        }}
       >
         <View style={[styles.container, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 16) }]}>
           <BroadcastPicker />
@@ -807,8 +899,8 @@ export default function HuddleOverlay() {
                 <View style={styles.headerRightActions}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Invite participants"
-                    onPress={handleInvite}
+                    accessibilityLabel="Add people"
+                    onPress={() => setAddPeopleOpen(true)}
                     style={styles.headerIconButton}
                   >
                     <UserPlus size={19} color="#CBD5E1" />
@@ -941,8 +1033,8 @@ export default function HuddleOverlay() {
                               <Text style={styles.soloTipText}>
                                 Waiting for teammates to join…
                               </Text>
-                              <Pressable onPress={handleInvite} style={styles.soloInviteBtn}>
-                                <Text style={styles.soloInviteBtnText}>Invite</Text>
+                              <Pressable onPress={() => setAddPeopleOpen(true)} style={styles.soloInviteBtn}>
+                                <Text style={styles.soloInviteBtnText}>Add people</Text>
                               </Pressable>
                             </View>
                           </View>
@@ -1118,9 +1210,159 @@ export default function HuddleOverlay() {
                 onToggleNotes={() => setNotesOpen(!notesOpen)}
                 onToggleReactions={() => setShowReactionsBar(!showReactionsBar)}
                 reactionsOpen={showReactionsBar}
-                onInvite={handleInvite}
+                onAddPeople={() => setAddPeopleOpen(true)}
                 onShareLink={handleShareLink}
               />
+
+              {/* Add People In-Modal Sheet (avoids iOS nested Modal hit-testing/dismissal bugs) */}
+              {addPeopleOpen && (
+                <View style={styles.addPeopleOverlay} pointerEvents="box-none">
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Close add people"
+                    style={styles.sheetBackdrop}
+                    onPress={closeAddPeople}
+                  />
+                  <View style={[styles.sheetContainer, { paddingBottom: Math.max(insets.bottom, 20) + 12 }]}>
+                    <View style={styles.sheetHandle} />
+                    <View style={styles.sheetHeader}>
+                      <Text style={styles.sheetTitle}>Add people to huddle</Text>
+                      <Pressable
+                        testID="add-people-close-btn"
+                        accessibilityRole="button"
+                        accessibilityLabel="Close"
+                        hitSlop={12}
+                        onPress={closeAddPeople}
+                        style={styles.sheetCloseBtn}
+                      >
+                        <X size={20} color="#CBD5E1" />
+                      </Pressable>
+                    </View>
+                    <TextInput
+                      value={addPeopleQuery}
+                      onChangeText={setAddPeopleQuery}
+                      placeholder="Search workspace members…"
+                      placeholderTextColor="#6B7280"
+                      style={{
+                        backgroundColor: '#1F2937',
+                        color: '#F9FAFB',
+                        borderRadius: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        marginBottom: 10,
+                        fontSize: 14,
+                      }}
+                    />
+                    <ScrollView style={{ maxHeight: 300 }} keyboardShouldPersistTaps="handled">
+                      {addPeopleLoading ? (
+                        <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+                          <ActivityIndicator size="small" color="#818CF8" />
+                          <Text style={{ color: '#9CA3AF', marginTop: 8, fontSize: 13 }}>
+                            Loading workspace members…
+                          </Text>
+                        </View>
+                      ) : addPeopleLoadError ? (
+                        <View style={{ paddingVertical: 20, alignItems: 'center', gap: 10 }}>
+                          <Text style={{ color: '#FCA5A5', textAlign: 'center', fontSize: 13 }}>
+                            {addPeopleLoadError}
+                          </Text>
+                          <Pressable
+                            onPress={() => setAddPeopleReloadKey(k => k + 1)}
+                            style={styles.soloInviteBtn}
+                          >
+                            <Text style={styles.soloInviteBtnText}>Retry</Text>
+                          </Pressable>
+                        </View>
+                      ) : (() => {
+                        const activeIds = new Set(
+                          (state?.participants || [])
+                            .filter(p => p.connection === 'connected')
+                            .map(p => String(p.userId))
+                        );
+                        const query = addPeopleQuery.trim().toLowerCase();
+                        const filteredContacts = addPeopleContacts.filter(c => {
+                          const id = c?.chatUserId || c?._id;
+                          if (!id || activeIds.has(String(id))) return false;
+                          if (!query) return true;
+                          return (
+                            (c.name || '').toLowerCase().includes(query) ||
+                            (c.email || '').toLowerCase().includes(query)
+                          );
+                        });
+                        if (filteredContacts.length === 0) {
+                          return (
+                            <Text style={{ color: '#9CA3AF', textAlign: 'center', paddingVertical: 20, fontSize: 13 }}>
+                              {query ? 'No matching workspace members found' : 'No available workspace members to invite'}
+                            </Text>
+                          );
+                        }
+                        return filteredContacts.slice(0, 30).map(c => {
+                          const id = c.chatUserId || c._id;
+                          const statusColor =
+                            c.onlineStatus === 'online'
+                              ? '#10B981'
+                              : c.onlineStatus === 'away'
+                              ? '#F59E0B'
+                              : '#64748B';
+                          const statusLabel =
+                            c.onlineStatus === 'online'
+                              ? 'Available'
+                              : c.onlineStatus === 'away'
+                              ? 'Away'
+                              : 'Offline';
+                          const avatarUri =
+                            typeof c.avatar === 'string' && c.avatar.trim() && !failedAvatars[c.avatar]
+                              ? c.avatar.trim()
+                              : null;
+                          return (
+                            <Pressable
+                              key={String(id)}
+                              disabled={addPeopleBusy}
+                              onPress={() => handleAddPerson(c)}
+                              style={styles.sheetItem}
+                            >
+                              <View style={{ position: 'relative' }}>
+                                {avatarUri ? (
+                                  <Image
+                                    source={{ uri: avatarUri }}
+                                    onError={() =>
+                                      setFailedAvatars(prev => (prev[avatarUri] ? prev : { ...prev, [avatarUri]: true }))
+                                    }
+                                    style={styles.memberAvatar}
+                                  />
+                                ) : (
+                                  <View
+                                    style={[
+                                      styles.memberAvatar,
+                                      { backgroundColor: getAvatarBg(c.name), alignItems: 'center', justifyContent: 'center' },
+                                    ]}
+                                  >
+                                    <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                                      {getParticipantInitials(c.name)}
+                                    </Text>
+                                  </View>
+                                )}
+                                <View style={[styles.memberStatusDot, { backgroundColor: statusColor }]} />
+                              </View>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.sheetItemTitle} numberOfLines={1}>
+                                  {c.name || c.email}
+                                </Text>
+                                <Text style={styles.sheetItemDesc} numberOfLines={1}>
+                                  {statusLabel}{c.email && c.name ? ` · ${c.email}` : ''}
+                                </Text>
+                              </View>
+                              <View style={styles.sheetIconWrap}>
+                                <UserPlus size={16} color="#34D399" />
+                              </View>
+                            </Pressable>
+                          );
+                        });
+                      })()}
+                    </ScrollView>
+                  </View>
+                </View>
+              )}
 
               {/* Collaborative Meeting Notes Sheet */}
               {joined && (
@@ -1164,7 +1406,11 @@ export default function HuddleOverlay() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Decline invitation"
-                onPress={() => useHuddleUiStore.getState().dismissInvitation(invitation.id)}
+                onPress={() => {
+                  const cid = invitation.channelId;
+                  useHuddleUiStore.getState().dismissInvitation(invitation.id);
+                  if (cid) sendHuddleRequest('decline-invite', { channelId: cid }).catch(() => {});
+                }}
                 style={styles.incomingDeclineBtn}
               >
                 <PhoneOff size={20} color="#FFFFFF" />
@@ -1817,6 +2063,50 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.72)',
     justifyContent: 'flex-end',
+  },
+  addPeopleOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'flex-end',
+    zIndex: 50,
+    elevation: 50,
+  },
+  sheetBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  sheetTitle: {
+    color: '#F8FAFC',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  sheetCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  memberAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+  },
+  memberStatusDot: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    borderWidth: 2,
+    borderColor: '#151926',
   },
   sheetContainer: {
     backgroundColor: '#151926',

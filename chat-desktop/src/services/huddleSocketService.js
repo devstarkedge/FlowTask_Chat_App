@@ -25,6 +25,10 @@ export function bindHuddleSocket(socket,getWorkspaceId) {
     const snapshot=useHuddleStore.getState().byChannel?.[payload.channelId] || payload;
     useHuddleUiStore.getState().reconcileInvitations?.(payload.channelId,snapshot);
   };
+  const hostChanged=payload=>{
+    if(!payload?.channelId || payload.workspaceId!==getWorkspaceId())return;
+    useHuddleStore.getState().applyHostChange?.(payload.channelId,payload);
+  };
   const disposeAudio=bindHuddleAudio(socket);
   const answered=payload=>{if(payload?.huddleId)useHuddleUiStore.getState().silenceHuddle(payload);};
   socket.on('huddle:invitation-answered',answered);
@@ -60,8 +64,12 @@ export function bindHuddleSocket(socket,getWorkspaceId) {
   const unsubscribeSession=useHuddleStore.subscribe?.((current,previous)=>{
     if(previous?.session?.id && previous.session.id!==current?.session?.id)disposeSharedNotesSession(previous.session.id);
     if(!useHuddleStore.getState().session)recovery.reset();
+    else if(previous?.busy && !current?.busy && useHuddleAudioStore.getState().connection==='failed') {
+      recovery.begin();
+      if(socket.connected && navigator.onLine!==false)recovery.reconnect();
+    }
   });
-  socket.on('huddle:state',state);socket.on('connect',connected);
+  socket.on('huddle:state',state);socket.on('huddle:host-changed',hostChanged);socket.on('connect',connected);
   socket.on('disconnect',disconnected);
   const timer=setInterval(()=>{
     if(recovery.active && !recovery.check())return;
@@ -70,7 +78,7 @@ export function bindHuddleSocket(socket,getWorkspaceId) {
     // deadline. Retry its transport, preserving the same authenticated socket.
     if(recovery.active && navigator.onLine!==false && !socket.connected && !socket.active)socket.connect?.();
   },20000);
-  const dispose=()=>{if(disposed)return;disposed=true;disposeSharedNotesSession(useHuddleStore.getState().session?.id);recovery.dispose();unsubscribeAudio();unsubscribeSession?.();window.removeEventListener('offline',disconnected);window.removeEventListener('online',online);window.removeEventListener('focus',online);document.removeEventListener('visibilitychange',visible);clearInterval(timer);socket.off('disconnect',disconnected);socket.off('huddle:state',state);socket.off('huddle:invitation',invitation);socket.off('huddle:invitation-answered',answered);socket.off('connect',connected);socket.off('workspace:switched',workspaceSwitched);useHuddleUiStore.getState().clearInvitations();disposeAudio();bindings.delete(socket);};
+  const dispose=()=>{if(disposed)return;disposed=true;disposeSharedNotesSession(useHuddleStore.getState().session?.id);recovery.dispose();unsubscribeAudio();unsubscribeSession?.();window.removeEventListener('offline',disconnected);window.removeEventListener('online',online);window.removeEventListener('focus',online);document.removeEventListener('visibilitychange',visible);clearInterval(timer);socket.off('disconnect',disconnected);socket.off('huddle:state',state);socket.off('huddle:host-changed',hostChanged);socket.off('huddle:invitation',invitation);socket.off('huddle:invitation-answered',answered);socket.off('connect',connected);socket.off('workspace:switched',workspaceSwitched);useHuddleUiStore.getState().clearInvitations();disposeAudio();bindings.delete(socket);};
   const acquire=()=>{
     owners++;let released=false;
     return ()=>{if(released)return;released=true;if(--owners===0)dispose();};

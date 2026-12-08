@@ -99,12 +99,14 @@ async function beginHuddleAudio(channelId,session) {
     if(!currentSession(session,epoch))return;
     useHuddleStore.getState().ingest(channelId,data.state);
     selectController(data.mediaMode || 'p2p');await controller.configure(data);if(!currentSession(session,epoch))return;scheduleRenewal(data.mediaExpiresAt || data.expiresAt,data.mediaRenewAfterMs);
+    useHuddleStore.getState().clearError?.();
     update({invitation:data.state?.invitation || null});
   } catch(error) {
     if(currentSession(session,epoch)) {
       stopHuddleAudio();
       const failure=mediaError(error);
-      update({error:failure.message,errorCode:failure.code});throw failure;
+      const transient=failure.code==='NETWORK_DISCONNECTED' || (failure.code==='SIGNALING_FAILED' && /timed out|timeout|network|disconnect|connection|unavailable/i.test(failure.message || ''));
+      update({...(transient?{connection:'failed'}:{}),error:failure.message,errorCode:failure.code});throw failure;
     }
     stream?.getTracks().forEach(track=>track.stop());
   }
@@ -128,6 +130,7 @@ export async function retryHuddleAudio() {
     if(controller.cameraStream){await audioRequest('camera-state',{channelId:session.channelId,enabled:true});data=await audioRequest('audio-config',{channelId:session.channelId});if(!currentSession(session,epoch))return false;}
     useHuddleStore.getState().ingest(session.channelId,data.state);
     selectController(data.mediaMode || 'p2p');controller.restoreTracks();await controller.configure(data);if(!currentSession(session,epoch))return false;scheduleRenewal(data.mediaExpiresAt || data.expiresAt,data.mediaRenewAfterMs);
+    useHuddleStore.getState().clearError?.();
     return true;
   } catch(error){if(currentSession(session,epoch))update({connection:'failed',error:error.message});return false;}
   finally {if(restarting===token)restarting=null;}

@@ -131,12 +131,26 @@ const engine=createHuddleEngine({
     start:async(context,channelId,input={})=>{
       const callType=input?.callType==='video'?'video':'audio';
       let row;
-      try {row=await Huddle.findOneAndUpdate({workspaceId:context.workspaceId,channelId,status:'active'},{$setOnInsert:{startedBy:context.user._id,startedAt:new Date(),callType}},{upsert:true,returnDocument:'after',setDefaultsOnInsert:true}).lean();}
+      try {row=await Huddle.findOneAndUpdate({workspaceId:context.workspaceId,channelId,status:'active'},{$setOnInsert:{startedBy:context.user._id,hostId:context.user._id,startedAt:new Date(),callType}},{upsert:true,returnDocument:'after',setDefaultsOnInsert:true}).lean();}
       catch(error) {if(error.code!==11000) throw error; row=await Huddle.findOne({workspaceId:context.workspaceId,channelId,status:'active'}).lean();}
       if(row) await startHuddleMessage(row,{messages:Message,users:ChatUser,channels:Channel,publish:emitToChannel,serialize:messageSocketPayload});
       return JSON.parse(JSON.stringify(row));
     },
     attend:(id,userId)=>Huddle.updateOne({_id:id},{$addToSet:{attendees:userId}}),
+    transferHost:async(id,fromHostId,toHostId)=>{
+      await Huddle.updateOne(
+        {
+          _id:id,
+          status:'active',
+          $or:[
+            {hostId:fromHostId},
+            {hostId:null,startedBy:fromHostId},
+            {hostId:{$exists:false},startedBy:fromHostId},
+          ],
+        },
+        {$set:{hostId:toHostId}},
+      );
+    },
     notes:async(id,text,version)=>{
       const current=await Huddle.findOne({_id:id,status:'active',notesVersion:version}).select('notesMessageId').lean();
       if(!current)throw new ValidationError('Notes changed. Reopen notes to load the latest version before saving.');

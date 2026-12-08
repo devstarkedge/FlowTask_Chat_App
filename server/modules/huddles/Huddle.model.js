@@ -3,6 +3,7 @@ const schema = new mongoose.Schema({
   workspaceId: {type:mongoose.Schema.Types.ObjectId,ref:'Workspace',required:true},
   channelId: {type:mongoose.Schema.Types.ObjectId,ref:'Channel',required:true},
   startedBy: {type:mongoose.Schema.Types.ObjectId,ref:'ChatUser',required:true},
+  hostId: {type:mongoose.Schema.Types.ObjectId,ref:'ChatUser',default:null},
   status: {type:String,enum:['active','ended'],default:'active',required:true},
   callType: {type:String,enum:['audio','video'],default:'audio'},
   startedAt: {type:Date,default:Date.now}, endedAt: Date,

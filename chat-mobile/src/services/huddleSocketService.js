@@ -16,9 +16,13 @@ export function bindHuddleSocket(socket,getWorkspaceId){
     onDeadline:reconnectDeadline=>useHuddleAudioStore.getState().update({reconnectDeadline}),
     isOnline:()=>socket.connected,isRestored:()=>['connected','waiting'].includes(useHuddleAudioStore.getState().connection)});
   const state=payload=>{
-    if(payload.workspaceId!==getWorkspaceId())return;
+    if(String(payload.workspaceId)!==String(getWorkspaceId()))return;
     useHuddleStore.getState().ingest(payload.channelId,payload);
     useHuddleUiStore.getState().reconcileInvitations(payload.channelId,useHuddleStore.getState().byChannel[payload.channelId]);
+  };
+  const hostChanged=payload=>{
+    if(!payload?.channelId || String(payload.workspaceId)!==String(getWorkspaceId()))return;
+    useHuddleStore.getState().applyHostChange?.(payload.channelId,payload);
   };
   const answered=payload=>{if(payload?.huddleId)useHuddleUiStore.getState().silenceHuddle(payload);};
   socket.on('huddle:invitation-answered',answered);
@@ -29,7 +33,7 @@ export function bindHuddleSocket(socket,getWorkspaceId){
   const workspaceSwitched=payload=>{socket.huddleWorkspaceId=payload.workspaceId;};
   if(socket.connected)socket.huddleWorkspaceId=getWorkspaceId();
   socket.on('workspace:switched',workspaceSwitched);
-  const connected=()=>{socket.huddleWorkspaceId=getWorkspaceId();return recovery.reconnect();};
+  const connected=()=>{socket.huddleWorkspaceId=getWorkspaceId();useHuddleStore.getState().flushPendingLeaves?.();return recovery.reconnect();};
   const disconnected=()=>{useHuddleUiStore.getState().clearInvitations();recovery.begin();};
   const heartbeat=async()=>{if(disposed || pending || !useHuddleStore.getState().session)return;pending=true;
     const id=useHuddleStore.getState().session.id;
@@ -38,8 +42,17 @@ export function bindHuddleSocket(socket,getWorkspaceId){
       if(!disposed && alive===false && useHuddleStore.getState().session?.id===id)recovery.reconnect();
     }finally{pending=false;}};
   const releaseAudio=bindHuddleAudio(socket);
-  socket.on('huddle:state',state);socket.on('huddle:invitation',invitation);socket.on('connect',connected);socket.on('disconnect',disconnected);
-  const app=AppState.addEventListener('change',value=>{if(value==='active'){if(!socket.connected)socket.connect();if(useHuddleStore.getState().session)recovery.reconnect();}});
+  socket.on('huddle:state',state);socket.on('huddle:host-changed',hostChanged);socket.on('huddle:invitation',invitation);socket.on('connect',connected);socket.on('disconnect',disconnected);
+  const app=AppState.addEventListener('change',value=>{
+    if(value==='active'){
+      if(!socket.connected)socket.connect();
+      if(useHuddleStore.getState().session){
+        const connection=useHuddleAudioStore.getState().connection;
+        if(recovery.active || !['connected','waiting'].includes(connection))recovery.reconnect();
+        else if(socket.connected)heartbeat();
+      }
+    }
+  });
   const nativePulse=NativeModules.TaskChatHuddle?new NativeEventEmitter(NativeModules.TaskChatHuddle).addListener('taskchat:huddle-heartbeat',()=>{if(socket.connected)heartbeat();else if(useHuddleStore.getState().session)socket.connect();}):null;
   const timer=setInterval(()=>{
     if(recovery.active && !recovery.check())return;
@@ -55,6 +68,6 @@ export function bindHuddleSocket(socket,getWorkspaceId){
     }
     if(recovery.active && ['connected','waiting'].includes(next.connection))recovery.complete();
   });
-  const dispose=()=>{if(disposed)return;disposed=true;clearInterval(timer);app.remove();nativePulse?.remove();unsubscribe();audio();recovery.dispose();releaseAudio();disposeSharedNotesSession(useHuddleStore.getState().session?.id);socket.off('huddle:state',state);socket.off('huddle:invitation',invitation);socket.off('huddle:invitation-answered',answered);socket.off('workspace:switched',workspaceSwitched);socket.off('connect',connected);socket.off('disconnect',disconnected);useHuddleUiStore.getState().clearInvitations();bindings.delete(socket);};
+  const dispose=()=>{if(disposed)return;disposed=true;clearInterval(timer);app.remove();nativePulse?.remove();unsubscribe();audio();recovery.dispose();releaseAudio();disposeSharedNotesSession(useHuddleStore.getState().session?.id);socket.off('huddle:state',state);socket.off('huddle:host-changed',hostChanged);socket.off('huddle:invitation',invitation);socket.off('huddle:invitation-answered',answered);socket.off('workspace:switched',workspaceSwitched);socket.off('connect',connected);socket.off('disconnect',disconnected);useHuddleUiStore.getState().clearInvitations();bindings.delete(socket);};
   const acquire=()=>{owners++;let released=false;return()=>{if(released)return;released=true;if(--owners===0)dispose();};};bindings.set(socket,{acquire});return acquire();
 }

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   AppState,
   Image,
+  Keyboard,
   Modal,
   View,
   Text,
@@ -125,15 +126,42 @@ function BroadcastPicker() {
 export function SharedNotesModal({ session, state, visible, onClose }) {
   const [notes, setNotes] = useState({ value: state?.huddle?.notes || '', ready: false });
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [client, setClient] = useState(null);
+  const savingRef = useRef(false);
   const caret = useRef({ start: 0, end: 0 });
   const focused = useRef(false);
   const [restoredSelection, setRestoredSelection] = useState(undefined);
   const insets = useSafeAreaInsets();
   const { keyboardVisible } = useKeyboardBottomInset();
 
+  const handleClose = () => {
+    Keyboard.dismiss();
+    onClose?.();
+  };
+
+  const handleSave = async () => {
+    if (!client || !notes.ready || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      await client.save();
+      Toast.show({ type: 'success', text1: 'Notes saved to chat' });
+      handleClose();
+    } catch (e) {
+      setError(e?.message || 'Failed to save notes');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
   useEffect(() => {
     if (!visible) return;
+    setError('');
+    setSaving(false);
+    savingRef.current = false;
     const current = getSharedNotesSession(session.id, {
       initialText: state?.huddle?.notes || '',
       request: async (action, payload) => {
@@ -178,7 +206,7 @@ export function SharedNotesModal({ session, state, visible, onClose }) {
       animationType="slide"
       statusBarTranslucent={Platform.OS === 'android'}
       navigationBarTranslucent={true}
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
       <KeyboardAwareContainer
         bottomSafeContext={true}
@@ -201,7 +229,7 @@ export function SharedNotesModal({ session, state, visible, onClose }) {
                 <FileText size={20} color="#818CF8" />
                 <Text style={styles.notesTitle}>Meeting Notes</Text>
               </View>
-              <Pressable onPress={onClose} style={styles.iconCircleButtonSmall}>
+              <Pressable onPress={handleClose} style={styles.iconCircleButtonSmall}>
                 <X size={18} color="#94A3B8" />
               </Pressable>
             </View>
@@ -239,21 +267,16 @@ export function SharedNotesModal({ session, state, visible, onClose }) {
             )}
             <View style={styles.notesActionsRow}>
               <Pressable
-                disabled={!notes.ready}
-                onPress={() =>
-                  client
-                    ?.save()
-                    .then(() => {
-                      setError('Saved to chat');
-                      Toast.show({ type: 'success', text1: 'Notes saved to chat' });
-                    })
-                    .catch(e => setError(e.message))
-                }
-                style={[styles.primaryButton, { flex: 1 }, !notes.ready && { opacity: 0.5 }]}
+                disabled={!notes.ready || saving}
+                accessibilityState={{ disabled: !notes.ready || saving, busy: saving }}
+                onPress={() => {
+                  handleSave();
+                }}
+                style={[styles.primaryButton, { flex: 1 }, (!notes.ready || saving) && { opacity: 0.5 }]}
               >
                 <Text style={styles.primaryButtonText}>Save to channel chat</Text>
               </Pressable>
-              <Pressable onPress={onClose} style={[styles.secondaryButton, { paddingHorizontal: 20 }]}>
+              <Pressable onPress={handleClose} style={[styles.secondaryButton, { paddingHorizontal: 20 }]}>
                 <Text style={styles.secondaryButtonText}>Done</Text>
               </Pressable>
             </View>

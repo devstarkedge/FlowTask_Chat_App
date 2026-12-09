@@ -1,7 +1,42 @@
-// Favor readable text over frame rate. The network can still limit actual quality.
-export const SCREEN_CAPTURE_VIDEO = {width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:15,max:30}};
-export const SCREEN_MAX_BITRATE = 8_000_000;
-export const SCREEN_ENCODING = {maxBitrate:SCREEN_MAX_BITRATE,maxFramerate:30,scaleResolutionDownBy:1};
+import { Dimensions, PixelRatio, Platform } from 'react-native';
+
+// Favor readable text over frame rate while staying within mobile hardware encoder limits.
+export const SCREEN_CAPTURE_VIDEO = {width:{ideal:1280},height:{ideal:720},frameRate:{ideal:15,max:15}};
+export const SCREEN_MAX_BITRATE = 2_500_000;
+export const SCREEN_ENCODING = {maxBitrate:SCREEN_MAX_BITRATE,maxFramerate:15,scaleResolutionDownBy:1};
+export const ANDROID_SCREEN_MAX_DIMENSION = 1280;
+
+export function getAndroidScreenScale(widthPx, heightPx, maxDimension = ANDROID_SCREEN_MAX_DIMENSION) {
+  const longest = Math.max(Number(widthPx) || 0, Number(heightPx) || 0);
+  if (!longest || longest <= maxDimension) return 1;
+  return Number(Math.max(0.35, Math.min(1, maxDimension / longest)).toFixed(2));
+}
+
+export function getScreenCaptureConstraints() {
+  if (Platform.OS !== 'android') {
+    return { video: true, audio: false };
+  }
+  const { width = 0, height = 0 } = Dimensions.get('screen') || {};
+  const ratio = PixelRatio.get() || 1;
+  const resolutionScale = getAndroidScreenScale(width * ratio, height * ratio);
+  return {
+    video: true,
+    audio: false,
+    android: { resolutionScale },
+  };
+}
+
+export function createMobileScreenShareMetadata(platformOS = Platform.OS) {
+  const id = `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return {
+    id,
+    state: 'active',
+    sourceType: 'screen',
+    sourceLabel: platformOS === 'ios' ? 'iPhone Screen' : 'Android Screen',
+    startedAt: Date.now(),
+    systemAudio: false,
+  };
+}
 
 export function prepareScreenTrack(track) {
   if(track)track.contentHint='detail';

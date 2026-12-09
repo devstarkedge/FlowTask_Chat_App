@@ -198,7 +198,7 @@ export class HuddleAudioController {
       const {description,candidate,restart,mediaSources}=message.signal;
       const pc=peer.pc;
       if(restart) {
-        if(!peer.polite)pc.restartIce();
+        if(!peer.polite){pc.restartIce?.();pc.onnegotiationneeded?.();}
       } else if(description) {
         const readyForOffer=!peer.makingOffer && (pc.signalingState==='stable' || peer.settingAnswer);
         const collision=description.type==='offer' && !readyForOffer;

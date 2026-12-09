@@ -98,7 +98,15 @@ function getAvatarBg(name) {
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
-function Video({ stream, self = false, mirror, zOrder = 1, objectFit = 'cover', style }) {
+function hasLiveVideoTrack(stream) {
+  return Boolean(
+    stream &&
+      (!stream.getVideoTracks ||
+        stream.getVideoTracks().some(t => t.readyState !== 'ended'))
+  );
+}
+
+function Video({ stream, self = false, mirror, zOrder = 0, objectFit = 'cover', style }) {
   const RTCView = getNativeVideoView();
   const shouldMirror = typeof mirror === 'boolean' ? mirror : self;
   return stream && RTCView ? (
@@ -579,7 +587,8 @@ export default function HuddleOverlay() {
     () => computeParticipantGridLayout(displayPeople.length, stageWidth, stageHeight),
     [displayPeople.length, stageWidth, stageHeight]
   );
-  const screen = audio.localScreenStream || audio.remoteScreenStream;
+  const rawScreen = audio.localScreenStream || audio.remoteScreenStream;
+  const screen = hasLiveVideoTrack(rawScreen) ? rawScreen : null;
 
   useEffect(() => {
     if (!screen) setScreenFullscreen(false);
@@ -714,12 +723,7 @@ export default function HuddleOverlay() {
       : p.cameraOn !== false
       ? audio.remoteCameraStreams[p.id]
       : null;
-    const hasLiveVideoTrack = Boolean(
-      rawCamera &&
-        (!rawCamera.getVideoTracks ||
-          rawCamera.getVideoTracks().some(t => t.readyState !== 'ended'))
-    );
-    const camera = hasLiveVideoTrack ? rawCamera : null;
+    const camera = hasLiveVideoTrack(rawCamera) ? rawCamera : null;
     const isSpeaking = Boolean(audio.speakingSessions?.[p.id]);
     const isMuted = isSelf ? audio.muted : p.muted;
     const initials = getParticipantInitials(p.name);
@@ -750,7 +754,7 @@ export default function HuddleOverlay() {
         {/* Background / Video Feed / Avatar */}
         {camera ? (
           <View style={styles.videoFill}>
-            <Video stream={camera} self={isSelf} mirror={mirrorVideo} zOrder={1} objectFit="cover" />
+            <Video stream={camera} self={isSelf} mirror={mirrorVideo} zOrder={0} objectFit="cover" />
           </View>
         ) : (
           <View style={styles.avatarCenterWrap}>
@@ -873,7 +877,7 @@ export default function HuddleOverlay() {
           {/* Fullscreen Shared Screen View */}
           {screenFullscreen && screen ? (
             <View style={styles.fullscreenScreenContainer}>
-              <Video stream={screen} objectFit="contain" style={{ flex: 1 }} />
+              <Video stream={screen} zOrder={0} objectFit="contain" style={{ flex: 1 }} />
               <Pressable
                 onPress={() => setScreenFullscreen(false)}
                 style={[styles.floatingExitFullscreen, { top: Math.max(insets.top, 16) + 12 }]}
@@ -1015,7 +1019,7 @@ export default function HuddleOverlay() {
                             },
                           ]}
                         >
-                          <Video stream={screen} zOrder={1} objectFit="contain" />
+                          <Video stream={screen} zOrder={0} objectFit="contain" />
                           <View style={styles.screenShareBadge}>
                             <Text style={styles.screenShareBadgeText}>
                               {audio.localScreenStream ? 'Your Screen' : 'Shared Screen'}
@@ -1645,7 +1649,7 @@ const styles = StyleSheet.create({
   },
   videoFill: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#000000',
+    backgroundColor: 'transparent',
   },
   avatarCenterWrap: {
     alignItems: 'center',

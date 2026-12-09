@@ -32,12 +32,17 @@ public final class HuddleCallService extends Service {
     Notification notification=builder.setSmallIcon(getApplicationInfo().icon).setContentTitle("TaskChat Huddle")
       .setContentText("Call in progress · tap to return").setCategory(Notification.CATEGORY_CALL).setOngoing(true).setContentIntent(open).build();
     boolean microphone=intent!=null && intent.getBooleanExtra("microphone",false);
-    if(Build.VERSION.SDK_INT>=29)startForeground(4701,notification,microphone && Build.VERSION.SDK_INT>=30?ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE:ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-    else startForeground(4701,notification);
+    try {
+      if(Build.VERSION.SDK_INT>=29)startForeground(4701,notification,microphone && Build.VERSION.SDK_INT>=30?ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE:ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+      else startForeground(4701,notification);
+    } catch (RuntimeException error) {
+      stopSelf();
+      return START_NOT_STICKY;
+    }
     handler.removeCallbacks(heartbeat);handler.post(heartbeat);
     return START_NOT_STICKY;
   }
-  @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);if(wakeLock!=null && wakeLock.isHeld())wakeLock.release();stopForeground(true);super.onDestroy();}
+  @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);if(wakeLock!=null && wakeLock.isHeld())wakeLock.release();try{stopForeground(true);}catch(RuntimeException ignored){}super.onDestroy();}
   @Override public IBinder onBind(Intent intent){return null;}
 }
 `;

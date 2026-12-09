@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { supportsProjectActivity, messageTimeline } from './projectActivity.js';
+import { supportsProjectActivity, messageTimeline, isChatUnreadMessage } from './projectActivity.js';
 import { messageSocketPayload } from '../server/utils/socketPayload.js';
 
 const workspaceId = '111111111111111111111111';
@@ -86,4 +86,45 @@ test('splitting a mixed historical page preserves order and assigns every record
   assert.deepEqual(messages.map(message => message._id), ['second', 'third']);
   assert.deepEqual(activities.map(message => message._id), [event._id]);
   assert.equal(new Set([...messages, ...activities].map(message => message._id)).size, page.length);
+});
+
+test('isChatUnreadMessage counts normal and FlowTask Check-in/Check-out chat messages and excludes Activity cards', () => {
+  const attendanceChannel = {
+    _id: '777777777777777777777777',
+    workspaceId,
+    type: 'system',
+    flowTaskRef: { entityType: 'attendance_department', entityId: projectId },
+  };
+  const checkIn = {
+    _id: 'checkin-1',
+    workspaceId,
+    channelId: attendanceChannel._id,
+    contentType: 'system',
+    reportingEventId: 'report-checkin-1',
+    reportingMeta: { eventType: 'attendance.checked_in' },
+  };
+  const checkOut = {
+    _id: 'checkout-1',
+    workspaceId,
+    channelId: attendanceChannel._id,
+    contentType: 'system',
+    reportingEventId: 'report-checkout-1',
+    reportingMeta: { eventType: 'attendance.checked_out' },
+  };
+  const normalMsg = {
+    _id: 'msg-1',
+    workspaceId,
+    channelId: channel._id,
+    contentType: 'text',
+    content: 'Hello',
+  };
+
+  assert.equal(isChatUnreadMessage(channel, normalMsg, workspaceId), true);
+  assert.equal(isChatUnreadMessage(attendanceChannel, checkIn, workspaceId), true);
+  assert.equal(isChatUnreadMessage(attendanceChannel, checkOut, workspaceId), true);
+  assert.equal(isChatUnreadMessage(channel, checkIn, workspaceId), true);
+  assert.equal(isChatUnreadMessage(channel, event, workspaceId), false);
+  assert.equal(isChatUnreadMessage(channel, { ...event, contentType: 'system', activityMeta: null, flowTaskRef: channel.flowTaskRef }, workspaceId), false);
+  assert.equal(isChatUnreadMessage(channel, { ...normalMsg, isDeleted: true }, workspaceId), false);
+  assert.equal(isChatUnreadMessage(channel, { ...normalMsg, threadId: 'parent-1' }, workspaceId), false);
 });

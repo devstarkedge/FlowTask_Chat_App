@@ -2,6 +2,7 @@ import {releaseStream} from '../features/huddle/services/releaseStream';
 // TaskChat-owned signaling; the library only implements local WebRTC transports.
 import {HuddleAudioMixer} from "../features/huddle/services/audioMixer.service";
 import {SCREEN_ENCODING} from '../features/huddle/services/screenQuality.service';
+import {huddleLogger} from '../features/huddle/utils/huddle.logger';
 export class HuddleSfuController {
   constructor({onUpdate,onLocalEnded=()=>{},onScreenStopped=()=>{},AudioMixer=HuddleAudioMixer}){this.audioMixer=new AudioMixer();this.update=onUpdate;this.onLocalEnded=onLocalEnded;this.onScreenStopped=onScreenStopped;this.epoch=0;this.mediaMode='sfu';this.consumers=new Map();this.consumerStreams=new WeakMap();this.stream=null;this.context=null;}
   begin({stream,channelId,sessionId}){this.stop();this.stream=stream;this.context={channelId,sessionId};this.muted=false;for(const track of stream.getAudioTracks())track.onended=()=>{this.setMuted(true);this.onLocalEnded(channelId);};this.update({connection:'preparing',localMicrophoneStream:stream,error:null});}
@@ -46,7 +47,7 @@ export class HuddleSfuController {
   async refresh(epoch){
     if(!this.initialized || this.epoch!==epoch)return;const producers=await this.request('list');this.live(epoch);const ids=new Set(producers.map(p=>p.id));
     for(const [id,consumer] of this.consumers)if(!ids.has(id)){consumer.close();releaseStream(this.consumerStreams.get(consumer),false);this.consumers.delete(id);}
-    for(const producer of producers){if(this.consumers.has(producer.id))continue;const data=await this.request('consume',{transportId:this.recv.id,producerId:producer.id,rtpCapabilities:this.device.rtpCapabilities});this.live(epoch);const consumer=await this.recv.consume(data);if(this.epoch!==epoch){consumer.close();return;}this.consumers.set(producer.id,consumer);await this.request('resume',{consumerId:data.id});this.live(epoch);}
+    for(const producer of producers){if(this.consumers.has(producer.id))continue;const data=await this.request('consume',{transportId:this.recv.id,producerId:producer.id,rtpCapabilities:this.device.rtpCapabilities});this.live(epoch);const consumer=await this.recv.consume(data);if(this.epoch!==epoch){consumer.close();return;}if(consumer.track)consumer.track.enabled=true;this.consumers.set(producer.id,consumer);await this.request('resume',{consumerId:data.id});this.live(epoch);}
     const consumers=[...this.consumers.values()],audio=consumers.filter(c=>c.track.kind==='audio').map(c=>c.track),screen=consumers.find(c=>c.appData.source==='screen');
     const streamFor=consumer=>{let stream=this.consumerStreams.get(consumer);if(!stream){stream=new MediaStream([consumer.track]);this.consumerStreams.set(consumer,stream);}return stream;};
     const remoteAudioStreams=Object.fromEntries(consumers.filter(c=>c.track.kind==='audio').map(c=>[c.appData.sessionId,streamFor(c)]));
@@ -100,6 +101,26 @@ export class HuddleSfuController {
   }
   async updateConfiguration(config){if(!this.socket?.connected)throw new Error('Media connection is unavailable');const socket=this.socket;await new Promise((resolve,reject)=>socket.timeout(8000).emit('media:renew',config.media.token,(error,result)=>error || !result?.ok?reject(new Error('Media authorization could not be renewed')):resolve()));const changed=JSON.stringify(this.rtcConfiguration?.iceServers)!==JSON.stringify(config.rtcConfiguration.iceServers);if(changed && (!this.iceExpiresAt || this.iceExpiresAt-Date.now()/1000<300)){await Promise.all([this.send,this.recv].filter(Boolean).map(transport=>transport.updateIceServers({iceServers:config.rtcConfiguration.iceServers})));this.rtcConfiguration=config.rtcConfiguration;this.iceExpiresAt=config.expiresAt;}}
   pause(){this.audioMixer.stop();this.epoch++;this.initialized=false;this.refreshPending=false;this.refreshQueue=null;const socket=this.socket;this.socket=null;socket?.removeAllListeners();socket?.disconnect();this.send?.close();this.recv?.close();this.send=this.recv=null;this.audioProducer=this.screenProducer=this.cameraProducer=null;for(const consumer of this.consumers.values()){consumer.close();releaseStream(this.consumerStreams.get(consumer),false);}releaseStream(this.remoteAudioStream,false);this.consumers.clear();this.remoteAudioTracks=null;this.remoteAudioStream=null;this.cameraStream?.getTracks().forEach(t=>{t.enabled=false;});this.stream?.getAudioTracks().forEach(t=>{t.enabled=false;});this.update({remoteStream:null,remoteAudioStreams:{},remoteScreenStream:null,remoteScreenStreams:{},remoteCameraStreams:{},connection:this.context?'reconnecting':'idle'});}
-  restoreTracks(){this.stream?.getAudioTracks().forEach(t=>{t.enabled=!this.muted;});this.cameraStream?.getTracks().forEach(t=>{t.enabled=true;});}
+  async getVideoStats(){
+    const stats={outgoing:[],incoming:[]};
+    const collect=async(target,bucket,meta)=>{
+      if(!target?.getStats)return;
+      try{
+        const report=await target.getStats();
+        for(const entry of report.values()){
+          if((entry.type==='outbound-rtp' || entry.type==='inbound-rtp') && entry.kind==='video'){
+            bucket.push({...meta,bytesSent:entry.bytesSent,bytesReceived:entry.bytesReceived,framesEncoded:entry.framesEncoded,framesDecoded:entry.framesDecoded,frameWidth:entry.frameWidth,frameHeight:entry.frameHeight,packetsLost:entry.packetsLost});
+          }
+        }
+      }catch(error){huddleLogger.debug('VIDEO_STATS_ERROR',{message:error.message});}
+    };
+    await Promise.all([
+      collect(this.cameraProducer,stats.outgoing,{source:'camera'}),
+      collect(this.screenProducer,stats.outgoing,{source:'screen'}),
+      ...[...this.consumers.values()].filter(c=>c.track?.kind==='video').map(c=>collect(c,stats.incoming,{source:c.appData?.source,sessionId:c.appData?.sessionId})),
+    ]);
+    return stats;
+  }
+  restoreTracks(){this.stream?.getAudioTracks().forEach(t=>{t.enabled=!this.muted;});this.cameraStream?.getTracks().forEach(t=>{t.enabled=true;});this.screenStream?.getTracks().forEach(t=>{t.enabled=true;});}
   stop(){this.context=null;this.pause();releaseStream(this.screenStream);this.screenStream=null;releaseStream(this.cameraStream);this.cameraStream=null;releaseStream(this.stream);this.stream=null;this.context=null;this.update({connection:'idle',localMicrophoneStream:null,muted:false,notice:null,localCameraStream:null,localScreenStream:null});}
 }

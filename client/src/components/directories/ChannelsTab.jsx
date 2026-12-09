@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, Hash, Lock, Plus, Users, ChevronDown, X, Globe, CheckCircle2 } from "lucide-react";
+import { Search, Hash, Lock, Plus, Users, ChevronDown, X, Globe, CheckCircle2, ClipboardList } from "lucide-react";
 import Loader from '../shared/Loader';
 import { Virtuoso } from "react-virtuoso";
 import { directoriesAPI } from "../../services/directoriesAPI";
@@ -315,7 +315,7 @@ function ChannelRow({
           borderColor: `hsl(${received}, 55%, 52%, 0.2)`,
         }}
       >
-        {isPrivate ? <Lock size={15} /> : <Hash size={15} />}
+        {ch.flowTaskRef?.entityType === "attendance_department" ? <ClipboardList size={15} /> : isPrivate ? <Lock size={15} /> : <Hash size={15} />}
       </div>
 
       {/* Info */}

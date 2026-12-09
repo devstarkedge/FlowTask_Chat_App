@@ -19,7 +19,7 @@ import { workspaceAPI } from '../services/api';
 import logger from '../utils/logger';
 import { useNewMessageSearch } from '../hooks/useNewMessageSearch';
 import { AppAvatar , HeaderBackButton } from '../components/common';
-import { X, Hash, Lock, Volume2, Search } from 'lucide-react-native';
+import { X, Hash, Lock, Volume2, ClipboardList, Search } from 'lucide-react-native';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
 import { useChannels } from '../hooks/queries/useChannels';
 import { buildNewMessageSections } from '../utils/newMessageSections';
@@ -28,9 +28,10 @@ import { buildNewMessageSections } from '../utils/newMessageSections';
 // ─── Channel List Item ──────────────────────────────────────────────────────
 
 const ChannelListItem = React.memo(({ channel, onPress, colors }) => {
+  const isReporting = channel?.flowTaskRef?.entityType === 'attendance_department';
   const isPrivate = channel.visibility === 'private';
   const isSystem = channel.type === 'system';
-  const Icon = isSystem ? Volume2 : isPrivate ? Lock : Hash;
+  const Icon = isReporting ? ClipboardList : isSystem ? Volume2 : isPrivate ? Lock : Hash;
 
   return (
     <TouchableOpacity

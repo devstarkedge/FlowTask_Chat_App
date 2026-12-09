@@ -335,6 +335,8 @@ export default function AddMemberModal({ channel, onClose }) {
     () => new Set((membersByChannel?.[channelId] || []).map((member) => member._id)),
     [channelId, membersByChannel],
   );
+  const memberIdsRef = useRef(memberIds);
+  memberIdsRef.current = memberIds;
 
   const onlineSet = useMemo(() => new Set(Object.keys(presence).filter((id) => presence[id] === 'online')), [presence]);
 
@@ -345,11 +347,12 @@ export default function AddMemberModal({ channel, onClose }) {
 
       const contacts = data.data?.contacts || [];
 
-      // important filtering
+      // important filtering — only workspace members can be added to a channel
       let filtered = contacts.filter(
         (u) =>
           getContactUserId(u) !== user?._id &&
-          !memberIds.has(getContactUserId(u)),
+          !memberIdsRef.current.has(getContactUserId(u)) &&
+          u.workspaceRole !== null,
       );
 
       if (channel?.slug === 'flowtask-managers') {
@@ -366,7 +369,7 @@ export default function AddMemberModal({ channel, onClose }) {
     } finally {
       setIsLoading(false);
     }
-  }, [memberIds, user?._id]);
+  }, [channel?.slug, user?._id]);
 
   /* Auto-focus + focus trap + ESC */
   useEffect(() => {
@@ -432,7 +435,7 @@ export default function AddMemberModal({ channel, onClose }) {
 
       setTimeout(() => {
         setUsers((prev) =>
-          prev.filter((u) => (u.chatUserId || u.flowTaskUserId) !== userId),
+          prev.filter((u) => getContactUserId(u) !== userId),
         );
         setAddedIds((prev) => {
           const s = new Set(prev);
@@ -507,7 +510,7 @@ export default function AddMemberModal({ channel, onClose }) {
                 gap: 12,
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0 }}>
                 {/* Icon */}
                 <div
                   style={{
@@ -530,7 +533,7 @@ export default function AddMemberModal({ channel, onClose }) {
                   <Users size={17} />
                 </div>
 
-                <div>
+                <div style={{ minWidth: 0, flex: 1 }}>
                   <h2
                     id="amm-title"
                     style={{
@@ -552,10 +555,21 @@ export default function AddMemberModal({ channel, onClose }) {
                       display: "flex",
                       alignItems: "center",
                       gap: 4,
+                      minWidth: 0,
                     }}
                   >
-                    <Hash size={10} style={{ opacity: 0.6 }} />
-                    {channel.name}
+                    <Hash size={10} style={{ opacity: 0.6, flexShrink: 0 }} />
+                    <span
+                      title={channel.name}
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        minWidth: 0,
+                      }}
+                    >
+                      {channel.name}
+                    </span>
                     {addedCount > 0 && (
                       <motion.span
                         initial={{ scale: 0 }}
@@ -569,10 +583,15 @@ export default function AddMemberModal({ channel, onClose }) {
                           marginLeft: 4,
                           fontSize: 9,
                           fontWeight: 800,
-                          padding: "1px 6px",
+                          padding: "2px 6px",
                           borderRadius: 999,
                           textTransform: "uppercase",
                           letterSpacing: ".05em",
+                          whiteSpace: "nowrap",
+                          flexShrink: 0,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          lineHeight: 1.2,
                           background:
                             "color-mix(in srgb, var(--success-color, #2eb67d) 14%, transparent)",
                           color: "var(--success-color, #2eb67d)",
@@ -800,7 +819,7 @@ export default function AddMemberModal({ channel, onClose }) {
                       letterSpacing: "-.01em",
                     }}
                   >
-                    {searchQuery ? "No users found" : "Search for people"}
+                    {searchQuery ? "No users found" : "No members to add"}
                   </p>
                   <p
                     style={{
@@ -808,19 +827,19 @@ export default function AddMemberModal({ channel, onClose }) {
                       color: "var(--text-muted)",
                       margin: 0,
                       lineHeight: 1.55,
-                      maxWidth: 200,
+                      maxWidth: 220,
                     }}
                   >
                     {searchQuery
-                      ? `No one matched "${searchQuery}"`
-                      : "Type a name or email address to find someone to invite"}
+                      ? `No workspace members matched "${searchQuery}"`
+                      : "All workspace members are already in this channel"}
                   </p>
                 </motion.div>
               )}
             </AnimatePresence>
 
             {/* Section label */}
-            {!isLoading && users.length > 0 && (
+            {users.length > 0 && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -872,7 +891,7 @@ export default function AddMemberModal({ channel, onClose }) {
 
             {/* User list */}
             <AnimatePresence>
-              {!isLoading && users.length > 0 && (
+              {users.length > 0 && (
                 <motion.div
                   variants={listV}
                   initial="hidden"
@@ -930,6 +949,8 @@ export default function AddMemberModal({ channel, onClose }) {
                     fontSize: 12,
                     color: "var(--success-color, #2eb67d)",
                     fontWeight: 600,
+                    minWidth: 0,
+                    flex: 1,
                   }}
                 >
                   <div

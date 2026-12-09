@@ -22,7 +22,7 @@ import { messagesFromPages } from '../utils/messageTimeline';
 import { getHuddleTimeline } from '../features/huddle/utils/huddleTimeline';
 import { supportsProjectActivity, messageTimeline, hasReadReceipt } from '../utils/projectActivity';
 import HuddlePanel from '../components/HuddlePanel';
-import { Hash, Users, Pin, Bell, LogOut, FolderOpen, FileText, UserPlus, X, Search, Plus, Lock, Edit2, Star, FolderInput, Settings, Trash2, Info, Crown, Activity } from "lucide-react-native";
+import { Hash, Users, Pin, Bell, LogOut, FolderOpen, FileText, UserPlus, X, Search, Plus, Lock, ClipboardList, Edit2, Star, FolderInput, Settings, Trash2, Info, Crown, Activity } from "lucide-react-native";
 import EditChannelModal from '../components/EditChannelModal';
 import { AppAvatar, HeaderBackButton } from '../components/common';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
@@ -196,7 +196,9 @@ const ChannelDetailsScreen = ({ route, navigation }) => {
       <ScrollView>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View style={[styles.channelIcon, { backgroundColor: colors.primary + '15' }]}>
-            {(channel?.visibility === 'private' || channel?.type === 'private') ? (
+            {channel?.flowTaskRef?.entityType === 'attendance_department' ? (
+              <ClipboardList size={36} color={colors.primary} />
+            ) : (channel?.visibility === 'private' || channel?.type === 'private') ? (
               <Lock size={36} color={colors.primary} />
             ) : (
               <Hash size={36} color={colors.primary} />

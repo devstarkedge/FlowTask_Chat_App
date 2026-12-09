@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useAuthStore } from '../stores/authStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useChannels } from './queries/useChannels';
-import { Hash, Lock } from 'lucide-react-native';
+import { Hash, Lock, ClipboardList } from 'lucide-react-native';
 
 export const useConversationDetails = (channelId) => {
   const { activeWorkspace } = useWorkspaceStore();
@@ -54,7 +54,8 @@ export const useConversationDetails = (channelId) => {
       };
     }
 
-    const icon = isDM ? null : (isPrivate ? Lock : Hash);
+    const isReporting = channel?.flowTaskRef?.entityType === 'attendance_department';
+    const icon = isDM ? null : (isReporting ? ClipboardList : isPrivate ? Lock : Hash);
 
     return {
       isDM,

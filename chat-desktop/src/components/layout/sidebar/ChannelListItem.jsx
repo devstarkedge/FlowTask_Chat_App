@@ -1,5 +1,5 @@
 import React from "react";
-import { Hash, Lock, Users, MessageCircle, Volume2, BookMarked, BellOff } from "lucide-react";
+import { Hash, Lock, Users, MessageCircle, Volume2, BookMarked, BellOff, ClipboardList } from "lucide-react";
 import SidebarItem from "./SidebarItem";
 import { useNotificationStore } from "../../../stores/notificationStore";
 
@@ -24,7 +24,8 @@ export default function ChannelListItem({
 }) {
   const isMuted = useNotificationStore((s) => !!(channel?._id && s.mutedChannels?.[String(channel._id)]));
   let Icon = CHANNEL_ICONS[channel.type] || Hash;
-  if (channel.visibility === "private") Icon = Lock;
+  if (channel?.flowTaskRef?.entityType === "attendance_department") Icon = ClipboardList;
+  else if (channel.visibility === "private") Icon = Lock;
   else if (channel.visibility === "public") Icon = Hash;
   else if (channel.type === "private" && channel.visibility !== "private") Icon = Hash;
 

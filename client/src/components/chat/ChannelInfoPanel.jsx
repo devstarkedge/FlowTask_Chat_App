@@ -15,6 +15,7 @@ import {
   Trash2,
   Bell,
   BellOff,
+  ClipboardList,
 } from "lucide-react";
 import { categoryAPI } from "../../services/api";
 import toast from "react-hot-toast";
@@ -279,7 +280,9 @@ export default function ChannelInfoPanel({ channel: channelProp, onOpenProfile }
           <div style={{ position: "relative", zIndex: 1 }}>
             <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
               <div className="cip-channel-icon">
-                {isPrivate ? (
+                {channel?.flowTaskRef?.entityType === "attendance_department" ? (
+                  <ClipboardList size={22} style={{ color: "var(--accent-primary)" }} />
+                ) : isPrivate ? (
                   <Lock size={22} style={{ color: "var(--accent-yellow)" }} />
                 ) : (
                   <Hash size={22} style={{ color: "var(--accent-primary)" }} />

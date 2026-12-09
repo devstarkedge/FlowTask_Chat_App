@@ -8,7 +8,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useThemeStore } from '../stores/themeStore';
 import { searchAPI } from '../services/api';
 import storage from '../services/storage';
-import { Search, X, Hash, Lock, MessageSquare, Clock, FileText, FileImage, FileVideo, FileAudio, Settings, Star, Users, Bell, AtSign, Link as LinkIcon, Bookmark, Pin, Brush, User as UserIcon } from 'lucide-react-native';
+import { Search, X, Hash, Lock, ClipboardList, MessageSquare, Clock, FileText, FileImage, FileVideo, FileAudio, Settings, Star, Users, Bell, AtSign, Link as LinkIcon, Bookmark, Pin, Brush, User as UserIcon } from 'lucide-react-native';
 import { AppAvatar , HeaderBackButton } from '../components/common';
 import AccountDrawer from '../components/AccountDrawer';
 import Toast from 'react-native-toast-message';
@@ -150,7 +150,7 @@ export default function SearchScreen({ navigation }) {
   const getIcon = (item) => {
     switch (item.type) {
       case 'message': return <MessageSquare size={16} color={colors.textSecondary} />;
-      case 'channel': return item.visibility === 'private' ? <Lock size={16} color={colors.textSecondary} /> : <Hash size={16} color={colors.textSecondary} />;
+      case 'channel': return item?.flowTaskRef?.entityType === 'attendance_department' ? <ClipboardList size={16} color={colors.textSecondary} /> : item.visibility === 'private' ? <Lock size={16} color={colors.textSecondary} /> : <Hash size={16} color={colors.textSecondary} />;
       case 'dm': return <Lock size={16} color={colors.textSecondary} />;
       case 'file': 
         if (item.mimeType?.startsWith('image/')) return <FileImage size={16} color={colors.textSecondary} />;

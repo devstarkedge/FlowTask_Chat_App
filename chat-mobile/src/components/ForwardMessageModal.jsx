@@ -18,7 +18,7 @@ import { useAuthStore } from '../stores/authStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useChannels } from '../hooks/queries/useChannels';
 import { AppAvatar } from './common';
-import { Hash, Lock, CheckCircle2, Circle } from 'lucide-react-native';
+import { Hash, Lock, ClipboardList, CheckCircle2, Circle } from 'lucide-react-native';
 import { messageAPI } from '../services/api';
 import Toast from 'react-native-toast-message';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
@@ -166,7 +166,8 @@ const ForwardMessageModal = ({ visible, onClose, message, colors }) => {
     const isPrivate = item.visibility === 'private';
     
     let IconComponent = isPrivate ? Lock : Hash;
-    if (item.type === 'system') IconComponent = Hash; // Fallback
+    if (item?.flowTaskRef?.entityType === 'attendance_department') IconComponent = ClipboardList;
+    else if (item.type === 'system') IconComponent = Hash; // Fallback
 
     return (
       <TouchableOpacity

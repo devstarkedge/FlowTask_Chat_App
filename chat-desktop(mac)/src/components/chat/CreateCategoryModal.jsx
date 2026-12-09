@@ -1,6 +1,6 @@
 import { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { useChannelStore } from "../../stores/channelStore";
-import { X, Search, Check, FolderPlus, Hash, Lock, Volume2, ChevronDown, GripVertical } from "lucide-react";
+import { X, Search, Check, FolderPlus, Hash, Lock, Volume2, ChevronDown, GripVertical, ClipboardList } from "lucide-react";
 import Loader from '../shared/Loader';
 import toast from "react-hot-toast";
 import api, { categoryAPI } from "../../services/api";
@@ -99,6 +99,7 @@ function findCategoryForDept(dept, categoriesList) {
 }
 
 function getChannelIcon(channel) {
+  if (channel?.flowTaskRef?.entityType === 'attendance_department') return <ClipboardList size={14} color="var(--text-secondary, #616061)" />;
   if (channel.visibility === 'private' || channel.type === 'private') return <Lock size={14} color="var(--text-secondary, #616061)" />;
   if (channel.type === 'system') return <Volume2 size={14} color="var(--text-secondary, #616061)" />;
   return <Hash size={14} color="var(--text-secondary, #616061)" />;

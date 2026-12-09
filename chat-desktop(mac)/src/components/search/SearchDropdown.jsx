@@ -22,7 +22,7 @@ import { useLiveProfileData } from '../../hooks/useLiveProfileData';
  *   onShowResultsPage {function}      — channel mode "Show results" action
  */
 
-import { AtSign, Bell, Clock, FileAudio, FileImage, FileText, FileVideo, Hash, Link as LinkIcon, Lock, MessageSquare, Search, Settings, Sparkles, Star, Trash2, User, Users } from "lucide-react";
+import { AtSign, Bell, ClipboardList, Clock, FileAudio, FileImage, FileText, FileVideo, Hash, Link as LinkIcon, Lock, MessageSquare, Search, Settings, Sparkles, Star, Trash2, User, Users } from "lucide-react";
 import Loader from '../shared/Loader';
 import { Avatar } from '../chat/MemberAvatarGroup'
 import SearchResultItem from './SearchResultItem'
@@ -68,6 +68,7 @@ function getIcon(item) {
   switch (item.type) {
     case 'message': return <MessageSquare size={16} />
     case 'channel':
+      if (item.flowTaskRef?.entityType === 'attendance_department') return <ClipboardList size={16} />
       return item.visibility === 'private' ? <Lock size={16} /> : <Hash size={16} />
     case 'dm': return <Lock size={16} />
     case 'file': return getFileIcon(item.mimeType)

@@ -56,7 +56,7 @@ import EmojiPickerModal from "../../components/EmojiPickerModal";
 import ReminderModal from "../../components/ReminderModal";
 import AudioMessagePlayer from "../../components/AudioMessagePlayer";
 import VideoMessagePlayer from "../../components/VideoMessagePlayer";
-import { Hash, MoreVertical, Users, Search, Pin, Lock, Volume2, FileText, Folder, Settings, Trash2, LogOut, Activity, Headphones } from "lucide-react-native";
+import { Hash, MoreVertical, Users, Search, Pin, Lock, Volume2, ClipboardList, FileText, Folder, Settings, Trash2, LogOut, Activity, Headphones } from "lucide-react-native";
 import { useHuddleStore } from "../../stores/huddleStore";
 import { useHuddleUiStore } from "../../stores/huddleUiStore";
 import EditChannelModal from "../../components/EditChannelModal";
@@ -1085,6 +1085,8 @@ const ChatScreen = ({ route, navigation }) => {
                 size={36}
                 showStatus={true}
               />
+            ) : channel?.flowTaskRef?.entityType === "attendance_department" ? (
+              <ClipboardList size={20} color={colors.textSecondary} />
             ) : isSystem ? (
               <Volume2 size={20} color={colors.textSecondary} />
             ) : isPrivate ? (

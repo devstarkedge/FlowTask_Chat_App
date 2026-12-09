@@ -372,12 +372,13 @@ export default function ChatHeader({
         />
 
         {/* Channel name */}
-        <button
-          className="chat-header__channel-trigger flex items-center gap-1.5 min-w-0 flex-1 text-left rounded-lg group"
-          style={{ padding: "3px 6px", background: "transparent", border: "none", cursor: "pointer" }}
-          onClick={toggleInfoPanel}
-          title={channel.name || channel.slug}
-        >
+        <div className="flex-1 min-w-0 flex items-center">
+          <button
+            className="chat-header__channel-trigger flex items-center gap-1.5 min-w-0 max-w-full text-left rounded-lg group"
+            style={{ padding: "3px 6px", background: "transparent", border: "none", cursor: "pointer" }}
+            onClick={toggleInfoPanel}
+            title={channel.name || channel.slug}
+          >
           <span
             role="button"
             tabIndex={-1}
@@ -416,7 +417,8 @@ export default function ChatHeader({
           {isPrivate && (
             <Lock size={10} className="shrink-0" style={{ color: "var(--text-muted)" }} />
           )} */}
-        </button>
+          </button>
+        </div>
 
         {/* Right actions */}
         <div

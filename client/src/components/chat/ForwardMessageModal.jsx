@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Search, Forward, Hash, MessageCircle, Lock, Check, Paperclip, FileText, Image, Film, Music, Archive, Users, Send } from "lucide-react";
+import { X, Search, Forward, Hash, MessageCircle, Lock, Check, Paperclip, FileText, Image, Film, Music, Archive, Users, Send, ClipboardList } from "lucide-react";
 import Loader from '../shared/Loader';
 import toast from 'react-hot-toast'
 import { useChannelStore } from '../../stores/channelStore'
@@ -312,6 +312,7 @@ export default function ForwardMessageModal({ message, messages, attachmentFileI
 
   const getChannelIcon = (c) => {
     if (c.type === 'dm') return <MessageCircle size={14} />
+    if (c?.flowTaskRef?.entityType === 'attendance_department') return <ClipboardList size={14} />
     if (c.type === 'private' || c.visibility === 'private') return <Lock size={14} />
     return <Hash size={14} />
   }

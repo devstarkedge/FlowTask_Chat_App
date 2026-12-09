@@ -5,7 +5,7 @@ import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import { useThemeStore } from '../stores/themeStore';
 import { useChannelStore } from '../stores/channelStore';
 import { categoryAPI, directoriesAPI } from '../services/api';
-import { X, Check, Search, Hash, Lock } from 'lucide-react-native';
+import { X, Check, Search, Hash, Lock, ClipboardList } from 'lucide-react-native';
 import { scale, verticalScale, moderateScale } from '../utils/responsive';
 import { isChatAppChannel } from '../utils/channelOrigin';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -111,6 +111,9 @@ const ManageCategoryChannelsModal = ({ visible, onClose, category, mode = 'add' 
   };
 
   const getChannelIcon = (channel) => {
+    if (channel?.flowTaskRef?.entityType === 'attendance_department') {
+      return <ClipboardList size={14} color={colors.textSecondary} />;
+    }
     if (channel.visibility === 'private' || channel.type === 'private') {
       return <Lock size={14} color={colors.textSecondary} />;
     }

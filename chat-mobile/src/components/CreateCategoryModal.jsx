@@ -30,6 +30,7 @@ import {
   Hash,
   Lock,
   Volume2,
+  ClipboardList,
   Plus,
   GripVertical,
 } from 'lucide-react-native';
@@ -58,6 +59,8 @@ function syncDepartmentsSingleton() {
 
 // ─── Channel icon helper ──────────────────────────────────────────────────────
 const ChannelIcon = ({ channel, color, size = 14 }) => {
+  if (channel?.flowTaskRef?.entityType === 'attendance_department')
+    return <ClipboardList size={size} color={color} />;
   if (channel.visibility === 'private' || channel.type === 'private')
     return <Lock size={size} color={color} />;
   if (channel.type === 'system')

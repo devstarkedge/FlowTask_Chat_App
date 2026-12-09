@@ -34,6 +34,7 @@ import {
   ChevronRight,
   Lock,
   Volume2,
+  ClipboardList,
   X,
   MoreVertical,
 } from "lucide-react-native";
@@ -93,9 +94,10 @@ const sHeader = StyleSheet.create({
 // ─── Channel Row ────────────────────────────────────────────────────────────
 
 const ChannelRow = React.memo(({ channel, unreadCount, onPress, colors }) => {
+  const isReporting = channel?.flowTaskRef?.entityType === "attendance_department";
   const isPrivate = channel.visibility === "private";
   const isSystem = channel.type === "system";
-  const Icon = isSystem ? Volume2 : isPrivate ? Lock : Hash;
+  const Icon = isReporting ? ClipboardList : isSystem ? Volume2 : isPrivate ? Lock : Hash;
 
   return (
     <TouchableOpacity

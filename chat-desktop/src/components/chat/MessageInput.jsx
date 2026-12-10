@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect, memo } from "react";
 import { useChatStore } from "../../stores/chatStore";
 import { useDraftStore } from "../../stores/draftStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
-import { messageAPI } from "../../services/api";
+import { messageAPI, resolveFullUrl } from "../../services/api";
 import { emitTypingStart, emitTypingStop } from "../../services/socket";
 import useDraftAutoSave from "../../hooks/useDraftAutoSave";
 import useMentions from "../../hooks/useMentions";
@@ -157,6 +157,7 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
   const [pendingFiles, setPendingFiles] = useState([]);
   const [uploadingFiles, setUploadingFiles] = useState([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [brokenPreviewKeys, setBrokenPreviewKeys] = useState(() => new Set());
   const [showEmoji, setShowEmoji] = useState(false);
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
@@ -861,8 +862,10 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
               const isImg = mime.startsWith("image/");
               
               let thumbSrc = file.preview || file.thumbnailUrl || file.secureUrl || file.url;
-              if (thumbSrc === "/placeholder-loading") {
+              if (!thumbSrc || thumbSrc === "/placeholder-loading") {
                 thumbSrc = null;
+              } else {
+                thumbSrc = resolveFullUrl(thumbSrc);
               }
               
               const name = file.name || file.originalName || file.fileName || "File";
@@ -872,12 +875,19 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
               const fileSize = file.size || file.fileSize || 0;
               const kind = getFileKind(mime, name);
 
+              const isBroken = brokenPreviewKeys.has(key);
+
               return (
                 <div key={key} className="slack-input-preview">
                   {/* Thumbnail or type icon */}
-                  {isImg && thumbSrc ? (
+                  {isImg && thumbSrc && !isBroken ? (
                     <div className="slack-input-preview-thumb">
-                      <img src={thumbSrc} alt={name} loading="lazy" />
+                      <img
+                        src={thumbSrc}
+                        alt={name}
+                        loading="lazy"
+                        onError={() => setBrokenPreviewKeys((prev) => new Set(prev).add(key))}
+                      />
                     </div>
                   ) : (
                     <div className="slack-input-preview-icon">

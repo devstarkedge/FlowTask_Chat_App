@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect, memo } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { useDraftStore } from '../../stores/draftStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
-import { messageAPI } from '../../services/api'
+import { messageAPI, resolveFullUrl } from '../../services/api'
 import { emitTypingStart, emitTypingStop } from '../../services/socket'
 import useDraftAutoSave from '../../hooks/useDraftAutoSave'
 import useMentions from '../../hooks/useMentions'
@@ -137,6 +137,7 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
   const [pendingFiles, setPendingFiles] = useState([])
   const [uploadingFiles, setUploadingFiles] = useState([])
   const [isUploading, setIsUploading] = useState(false)
+  const [brokenPreviewKeys, setBrokenPreviewKeys] = useState(() => new Set())
   const [showEmoji, setShowEmoji] = useState(false)
   const [showGifModal, setShowGifModal] = useState(false)
   const [showLinkModal, setShowLinkModal] = useState(false)
@@ -178,6 +179,7 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
 
   const handleDiscard = useCallback(() => {
     setHasContent(false)
+    pendingFilesRef.current?.forEach((f) => { if (f?.preview) URL.revokeObjectURL(f.preview) })
     pendingFilesRef.current = []
     setPendingFiles([])
   }, [])
@@ -323,13 +325,15 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
         )
       })
 
-      localPreviews.forEach(({ preview }) => { if (preview) URL.revokeObjectURL(preview) })
-
       setUploadingFiles((prev) =>
         prev.filter((f) => !localPreviews.some((lp) => lp.localId === f.localId))
       )
       setPendingFiles((prev) => {
-        const updated = [...prev, ...data.data.files]
+        const newFiles = (data.data.files || []).map((apiFile, index) => ({
+          ...apiFile,
+          preview: localPreviews[index]?.preview || null,
+        }))
+        const updated = [...prev, ...newFiles]
         pendingFilesRef.current = updated
         requestAnimationFrame(() => saveDraftLocal())
         return updated
@@ -353,6 +357,8 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
 
   const removePendingFile = (index) => {
     setPendingFiles((prev) => {
+      const removed = prev[index]
+      if (removed?.preview) URL.revokeObjectURL(removed.preview)
       const updated = prev.filter((_, i) => i !== index)
       pendingFilesRef.current = updated
       requestAnimationFrame(() => saveDraftLocal())
@@ -717,17 +723,30 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
         {allPreviewFiles.length > 0 && (
           <div className="slack-attachment-previews">
             {allPreviewFiles.map((file) => {
-              const isImg = file.mimeType?.startsWith('image/')
-              const thumbSrc = file.preview || file.thumbnailUrl || file.secureUrl || file.url
-              const name = file.name || file.originalName || 'File'
+              const mime = file.mimeType || file.type || file.mimetype || file.contentType || ''
+              const isImg = mime.startsWith('image/')
+              let thumbSrc = file.preview || file.thumbnailUrl || file.secureUrl || file.url
+              if (!thumbSrc || thumbSrc === '/placeholder-loading') {
+                thumbSrc = null
+              } else {
+                thumbSrc = resolveFullUrl(thumbSrc)
+              }
+              const name = file.name || file.originalName || file.fileName || 'File'
               const size = file.size || file.fileSize
               const key = file.localId || file._id || file.idx
 
+              const isBroken = brokenPreviewKeys.has(key)
+
               return (
                 <div key={key} className="slack-file-preview">
-                  {isImg && thumbSrc ? (
+                  {isImg && thumbSrc && !isBroken ? (
                     <div className="slack-file-preview-thumb">
-                      <img src={thumbSrc} alt={name} loading="lazy" />
+                      <img
+                        src={thumbSrc}
+                        alt={name}
+                        loading="lazy"
+                        onError={() => setBrokenPreviewKeys((prev) => new Set(prev).add(key))}
+                      />
                     </div>
                   ) : (
                     <div className="slack-file-preview-icon">

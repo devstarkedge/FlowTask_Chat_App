@@ -52,7 +52,7 @@ class TokenService {
    * @returns {string} JWT refresh token
    */
   issueRefreshToken(payload) {
-    const claims = { id: payload.id, type: 'refresh' };
+    const claims = { id: payload.id, type: 'refresh', jti: crypto.randomUUID() };
     return jwt.sign(
       claims,
       env.JWT_REFRESH_SECRET,

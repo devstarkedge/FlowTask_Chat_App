@@ -89,6 +89,9 @@ const initNotificationHandler = () => {
   try {
     Notifications.setNotificationHandler({
       handleNotification: async (notification) => {
+        if (!session().accessToken) {
+          return { shouldPlaySound: false, shouldSetBadge: false, shouldShowBanner: false, shouldShowList: false };
+        }
         const data = notification.request?.content?.data || {};
         if(data.type==='huddle_invitation'){
           const valid=Number.isFinite(data.expiresAt) && data.expiresAt>Date.now() && Boolean(session().accessToken);
@@ -301,30 +304,38 @@ export async function unregisterPushNotifications({ expectedUserId } = {}) {
     // Wait only for an authenticated request already sent to the backend.
     // A native token/permission prompt can be cancelled without delaying logout.
     const registration = _registration;
-    if (registration?.requestStarted) await registration.promise;
-    else _registration = null;
+    if (registration?.requestStarted) {
+      await Promise.race([
+        registration.promise.catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    } else {
+      _registration = null;
+    }
     const token = await storage.getItem(PUSH_TOKEN_KEY);
     const deviceId = await storage.getItem(PUSH_INSTALLATION_KEY);
     // A delayed logout from A must not use the currently active B session to
     // revoke this installation after it has already been rebound to B.
-    if (token && revokingUserId && session().userId === revokingUserId) {
-      const response = await pushAPI.removeToken(token, deviceId);
+    if (token && revokingUserId && session().userId === revokingUserId && session().accessToken) {
+      const response = await Promise.race([
+        pushAPI.removeToken(token, deviceId),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Push unregister timeout')), 5000)),
+      ]);
       if (response?.data?.success !== true) throw new Error('Push removal was not confirmed');
     }
-    await storage.removeItem(PUSH_TOKEN_KEY);
-    
+  } catch (error) {
+    logger.error('[Push] unregister failed', { code: error.code || 'UnregisterFailed', status: error.response?.status });
+    return false;
+  } finally {
+    await storage.removeItem(PUSH_TOKEN_KEY).catch(() => {});
     const Notifications = getNotificationsModule();
     if (Notifications) {
       await Notifications.dismissAllNotificationsAsync().catch(() => {});
       await Notifications.setBadgeCountAsync(0).catch(() => {});
       await Notifications.clearLastNotificationResponseAsync?.().catch(() => {});
     }
-
     _detachListeners();
     logger.info('[Push] Token unregistered and device notifications cleared');
-  } catch (error) {
-    logger.error('[Push] unregister failed', { code: error.code || 'UnregisterFailed', status: error.response?.status });
-    return false;
   }
   return true;
 }

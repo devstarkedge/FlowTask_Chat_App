@@ -3,6 +3,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import logger from './logger';
 
 let SecureStore = null;
 if (Platform.OS !== 'web') {
@@ -28,8 +29,13 @@ const OPTIONS = {
 export const secureSet = async (key, value) => {
   if (isNative) {
     const storage = nativeStorage();
-    await storage.setItemAsync(key, value, OPTIONS);
-    await AsyncStorage.removeItem(key);
+    try {
+      await storage.setItemAsync(key, value, OPTIONS);
+      await AsyncStorage.removeItem(key);
+    } catch (e) {
+      logger.warn('[SecureStorage] secureSet failed', { key, error: e?.message || 'unknown' });
+      throw e;
+    }
   } else {
     await AsyncStorage.setItem(key, value);
   }
@@ -41,9 +47,23 @@ export const secureGet = async (key) => {
     try {
       const val = await storage.getItemAsync(key, OPTIONS);
       if (val !== null && val !== undefined) return val;
-      return await storage.getItemAsync(key);
+      const fallbackVal = await storage.getItemAsync(key);
+      if (fallbackVal !== null && fallbackVal !== undefined) {
+        logger.info('[SecureStorage] Read succeeded via default-options fallback', { key });
+      }
+      return fallbackVal;
     } catch (e) {
-      return await storage.getItemAsync(key).catch(() => null);
+      logger.warn('[SecureStorage] getItemAsync(OPTIONS) threw, trying fallback', {
+        key,
+        error: e?.message || 'unknown',
+      });
+      return await storage.getItemAsync(key).catch((fallbackErr) => {
+        logger.error('[SecureStorage] Fallback getItemAsync also failed', {
+          key,
+          error: fallbackErr?.message || 'unknown',
+        });
+        return null;
+      });
     }
   }
   return AsyncStorage.getItem(key);

@@ -13,10 +13,13 @@ import storage from './storage';
 const REFRESH_BUFFER_SECONDS = 90; // Refresh 90s before expiration
 const MIN_REFRESH_DELAY_MS = 5000; // Never refresh sooner than 5s
 const MAX_REFRESH_DELAY_MS = 24 * 60 * 60 * 1000; // 24 hours max timer
+const MAX_TRANSIENT_RETRIES = 5;
+const BASE_RETRY_DELAY_MS = 30000;
 
 let refreshTimer = null;
 let isRefreshingProactively = false;
 let activeRefreshPromise = null;
+let transientRetryCount = 0;
 
 function base64Decode(str) {
   if (typeof atob === 'function') {
@@ -100,6 +103,7 @@ export async function refreshAccessTokenSilently() {
     try {
       const { performRefresh } = require('./api');
       const newAccess = await performRefresh();
+      transientRetryCount = 0;
       logger.info('[TokenRefreshScheduler] Token proactively renewed successfully.');
       return newAccess;
     } catch (error) {
@@ -109,20 +113,23 @@ export async function refreshAccessTokenSilently() {
       }
       if (isAuthRevokedOrInvalid(error)) {
         logger.warn('[TokenRefreshScheduler] Server explicitly rejected refresh token:', error?.message);
-        try {
-          const { clearApiCache } = require('./api');
-          clearApiCache();
-        } catch (_) {}
-        await secureMultiRemove(['chat_access_token', 'chat_refresh_token']);
-        await storage.removeItem('chat_user');
+        transientRetryCount = 0;
         try {
           const { useAuthStore } = require('../stores/authStore');
-          useAuthStore.getState().logout();
+          await useAuthStore.getState().invalidateSession('refresh_token_revoked');
         } catch (_) {}
       } else if (isOfflineOrServerUnavailable(error)) {
-        logger.warn('[TokenRefreshScheduler] Background refresh deferred (offline/server unavailable). Will retry in 30s.');
-        if (refreshTimer) clearTimeout(refreshTimer);
-        refreshTimer = setTimeout(() => refreshAccessTokenSilently(), 30000);
+        if (transientRetryCount < MAX_TRANSIENT_RETRIES) {
+          const retryDelay = Math.min(BASE_RETRY_DELAY_MS * Math.pow(2, transientRetryCount), 5 * 60 * 1000);
+          transientRetryCount += 1;
+          logger.warn(
+            `[TokenRefreshScheduler] Background refresh deferred (offline/server unavailable). Retry ${transientRetryCount}/${MAX_TRANSIENT_RETRIES} in ${Math.round(retryDelay / 1000)}s.`
+          );
+          if (refreshTimer) clearTimeout(refreshTimer);
+          refreshTimer = setTimeout(() => refreshAccessTokenSilently(), retryDelay);
+        } else {
+          logger.warn('[TokenRefreshScheduler] Max transient retries reached; preserving session until next foreground/network event.');
+        }
       } else {
         logger.warn('[TokenRefreshScheduler] Background refresh error (preserving session):', error?.message);
       }
@@ -184,4 +191,5 @@ export function stopProactiveRefresh() {
   }
   isRefreshingProactively = false;
   activeRefreshPromise = null;
+  transientRetryCount = 0;
 }

@@ -226,6 +226,17 @@ export default function AppNavigation() {
   const activeWorkspaceId = useWorkspaceStore((s) => s?.activeWorkspaceId ?? null);
   const { colors, isInitialized: themeInitialized } = useThemeStore();
 
+  React.useEffect(() => {
+    if (isInitialized && themeInitialized && !accessToken) {
+      console.info('[AuthDiag] Nav rendering unauthenticated stack (Login/Landing)', {
+        isInitialized,
+        themeInitialized,
+        hasAccessToken: Boolean(accessToken),
+        hasActiveWorkspaceId: Boolean(activeWorkspaceId),
+      });
+    }
+  }, [isInitialized, themeInitialized, accessToken, activeWorkspaceId]);
+
   if (!isInitialized || !themeInitialized) {
     return (
       <View style={{ flex: 1, backgroundColor: colors?.background || '#ffffff', alignItems: 'center', justifyContent: 'center' }}>

@@ -30,11 +30,21 @@ export function isServerError(error) {
 }
 
 export function isOfflineOrServerUnavailable(error) {
-  return isNetworkError(error) || isServerError(error);
+  if (isNetworkError(error) || isServerError(error)) return true;
+  const status = error?.response?.status;
+  return status === 408 || status === 429;
 }
 
 export function isAuthRevokedOrInvalid(error) {
   if (!error || !error.response) return false;
   const status = error.response.status;
-  return status === 401 || status === 403;
+  if (status === 401) return true;
+  // Treat 403 as revoked ONLY if it is a structured backend auth error,
+  // never for proxy/WAF/CDN/gateway 403 responses.
+  if (status === 403) {
+    const data = error.response.data;
+    const msg = data?.error?.message || data?.message || '';
+    return data?.success === false && /revoked|deactivated|invalid.*token|expired/i.test(msg);
+  }
+  return false;
 }

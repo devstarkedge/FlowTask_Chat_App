@@ -173,13 +173,21 @@ export const performRefresh = async () => {
 
   refreshPromise = (async () => {
     const refreshToken = await secureGet('chat_refresh_token');
-    if (!refreshToken) throw new Error('No refresh token');
+    if (!refreshToken) {
+      logger.warn('[AuthDiag] performRefresh aborted: no refresh token in SecureStore');
+      throw new Error('No refresh token');
+    }
 
-    const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }, { timeout: 15000 });
+    logger.info('[AuthDiag] performRefresh calling /auth/refresh');
+    const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }, { timeout: 30000 });
     const newAccessToken = data.data?.accessToken;
     const newRefreshToken = data.data?.refreshToken;
 
-    if (!newAccessToken) throw new Error('No access token in refresh response');
+    if (!newAccessToken) {
+      logger.warn('[AuthDiag] performRefresh missing accessToken in response');
+      throw new Error('No access token in refresh response');
+    }
+    logger.info('[AuthDiag] performRefresh succeeded', { rotatedRefreshToken: Boolean(newRefreshToken) });
 
     // Update memory cache immediately
     cachedToken = newAccessToken;
@@ -314,19 +322,19 @@ api.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${newToken}`;
         return api(originalRequest);
       } catch (refreshError) {
-        // Only clear tokens if the refresh token was explicitly revoked/rejected (401/403)
+        logger.warn('[AuthDiag] 401 refresh handler error', {
+          url: originalRequest?.url,
+          status: refreshError?.response?.status ?? null,
+          code: refreshError?.code ?? null,
+          isRevoked: isAuthRevokedOrInvalid(refreshError),
+        });
+        // Only invalidate session if the refresh token was explicitly revoked/rejected by the backend
         if (isAuthRevokedOrInvalid(refreshError)) {
-          clearApiCache();
-          await secureMultiRemove([
-            'chat_access_token',
-            'chat_refresh_token',
-          ]);
-          await storage.removeItem('chat_user');
           try {
             const { useAuthStore } = require('../stores/authStore');
-            useAuthStore.getState().logout();
+            await useAuthStore.getState().invalidateSession('refresh_token_revoked');
           } catch (storeError) {
-            logger.error('[API] Failed to trigger store logout:', storeError);
+            logger.error('[API] Failed to trigger session invalidation:', storeError);
           }
         } else {
           logger.warn('[API] Token refresh failed temporarily (network or server unavailable); preserving session:', refreshError);
@@ -366,7 +374,10 @@ export const authAPI = {
   login: (data) => api.post('/auth/login', data),
   loginFlowTask: (token) => api.post('/auth/login/flowtask', { token }),
   me: () => api.get('/auth/me'),
-  logout: (refreshToken) => api.post('/auth/logout', { refreshToken }),
+  logout: (payload) => {
+    const body = typeof payload === 'string' ? { refreshToken: payload } : (payload || {});
+    return api.post('/auth/logout', body, { timeout: 5000 });
+  },
   refresh: (refreshToken) => api.post('/auth/refresh', { refreshToken }),
   forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
   deleteAccount: (password) => api.delete('/auth/account', { data: { password } }),

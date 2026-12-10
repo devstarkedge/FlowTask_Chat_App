@@ -6,6 +6,104 @@ import { secureSet, secureGet, secureMultiRemove } from '../utils/secureStorage'
 
 let profileRequest = null;
 let profileRevision = 0;
+let sessionEpoch = 0;
+let activeTeardownPromise = null;
+
+const SESSION_ASYNC_KEYS = [
+  'chat_user',
+  'active_workspace_id',
+  'flowtask-workspace-storage',
+  'expo_push_token',
+];
+
+const SESSION_SECURE_KEYS = [
+  'chat_access_token',
+  'chat_refresh_token',
+  'flowtask_token',
+  'pending_invite_code',
+];
+
+async function readSessionFromStorage() {
+  return Promise.all([
+    secureGet('chat_access_token'),
+    secureGet('chat_refresh_token'),
+    storage.getItem('chat_user'),
+    storage.getItem('active_workspace_id'),
+    secureGet('flowtask_token'),
+  ]);
+}
+
+async function teardownLocalSession({ set, reason = 'logout' }) {
+  console.log(`[Auth] Tearing down local session (${reason})...`);
+
+  try {
+    const { stopProactiveRefresh } = require('../services/tokenRefreshScheduler');
+    stopProactiveRefresh();
+  } catch (_) {}
+
+  try {
+    const { disconnectSocket } = require('../services/socket');
+    disconnectSocket();
+  } catch (_) {}
+
+  try {
+    const SocketManager = require('../chat/services/SocketManager').default;
+    SocketManager?.disconnect?.();
+  } catch (_) {}
+
+  try {
+    const { useHuddleStore } = require('./huddleStore');
+    const { useHuddleUiStore } = require('./huddleUiStore');
+    useHuddleStore.getState().reset?.();
+    useHuddleUiStore.getState().clearInvitations?.();
+  } catch (_) {}
+
+  clearApiCache();
+
+  await secureMultiRemove(SESSION_SECURE_KEYS).catch((err) =>
+    console.log('[Auth] Secure store clearing error:', err?.message)
+  );
+
+  // Remove only session/auth-related AsyncStorage keys; preserve app settings & push_installation_id
+  await storage.multiRemove(SESSION_ASYNC_KEYS).catch((err) =>
+    console.log('[Auth] AsyncStorage session clearing error:', err?.message)
+  );
+
+  set({ accessToken: null, refreshToken: null, user: null, error: null, isLoading: false });
+
+  try {
+    const { queryClient } = require('../queries/queryClient');
+    queryClient?.clear?.();
+  } catch (_) {}
+
+  try {
+    const { useChannelStore } = require('./channelStore');
+    const { useChatStore } = require('./chatStore');
+    const { useThreadStore } = require('./threadStore');
+    const { useLaterStore } = require('./laterStore');
+    const { useDraftStore } = require('./draftStore');
+    const { useScheduledStore } = require('./scheduledStore');
+    const { useWorkspaceStore } = require('./workspaceStore');
+    const { useUIStore } = require('./uiStore');
+    const { useNotificationStore } = require('./notificationStore');
+    const { useNotificationPrefStore } = require('./notificationPrefStore');
+    const { useUserProfileStore } = require('./userProfileStore');
+
+    useUserProfileStore.getState().clearProfiles?.();
+    useChannelStore.setState({ activeChannelId: null, unreads: {} });
+    useChatStore.setState({ messagesByChannel: {}, hasMore: {}, typingByChannel: {}, connectionStatus: 'disconnected' });
+    useThreadStore.getState().clearThreads?.();
+    useLaterStore.getState().clearSavedMessages?.();
+    useDraftStore.getState().clearAllDrafts?.();
+    useScheduledStore.getState().clearScheduledMessages?.();
+    useWorkspaceStore.getState().clearWorkspaceState?.();
+    useNotificationStore.getState().clearNotifications?.();
+    useNotificationPrefStore.getState().clearPreferences?.();
+    useUIStore.setState({ isDrawerOpen: false });
+  } catch (e) {
+    console.log('[Auth] Store state reset warning:', e?.message);
+  }
+}
 
 export const useAuthStore = create((set, get) => ({
   accessToken: null,
@@ -16,48 +114,107 @@ export const useAuthStore = create((set, get) => ({
   error: null,
   flowtaskEnabled: true,
 
-  // Initialize store from storage
+  // Flow 1: Session Restore (never clears credentials on transient/network/storage errors)
   init: async () => {
+    const startEpoch = sessionEpoch;
+    console.info('[AuthDiag] init_start', { startEpoch });
     try {
-      const [storedAccessToken, refreshToken, userJson, activeWorkspaceId, flowtaskToken] = await Promise.all([
-        secureGet('chat_access_token'),
-        secureGet('chat_refresh_token'),
-        storage.getItem('chat_user'),
-        storage.getItem('active_workspace_id'),
-        secureGet('flowtask_token'),
-      ]);
+      let sessionValues;
+      try {
+        sessionValues = await readSessionFromStorage();
+      } catch (readErr) {
+        console.warn('[AuthDiag] init_storage_read_retry', { error: readErr?.message || 'unknown' });
+        // Retry once after a brief delay for transient iOS Keychain / Android Keystore wakeup
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        sessionValues = await readSessionFromStorage();
+      }
+
+      if (startEpoch !== sessionEpoch) {
+        console.warn('[AuthDiag] init_aborted_epoch_changed', { startEpoch, currentEpoch: sessionEpoch });
+        set({ isInitialized: true });
+        return;
+      }
+
+      const [storedAccessToken, refreshToken, userJson, activeWorkspaceId, flowtaskToken] = sessionValues;
       let accessToken = storedAccessToken;
-      const user = userJson ? JSON.parse(userJson) : null;
+      let user = null;
+      try {
+        user = userJson ? JSON.parse(userJson) : null;
+      } catch (_) {
+        user = null;
+      }
+
+      let tokenMeta = { expired: null, expiresInSec: null };
+      try {
+        const { parseJwtPayload } = require('../services/tokenRefreshScheduler');
+        const payload = parseJwtPayload(accessToken);
+        if (payload?.exp) {
+          const remaining = payload.exp - Math.floor(Date.now() / 1000);
+          tokenMeta = { expired: remaining <= 0, expiresInSec: remaining };
+        }
+      } catch (_) {}
+
+      console.info('[AuthDiag] init_storage_state', {
+        hasAccessToken: Boolean(accessToken),
+        hasRefreshToken: Boolean(refreshToken),
+        hasUser: Boolean(user?._id || user?.id),
+        hasWorkspaceId: Boolean(activeWorkspaceId),
+        hasFlowtaskToken: Boolean(flowtaskToken),
+        ...tokenMeta,
+      });
 
       // Prime the synchronous API interceptor cache immediately from parallel reads
       await primeApiCache({ accessToken, workspaceId: activeWorkspaceId, flowtaskToken });
 
-      // Check if access token is expired or expiring soon on app launch
-      if (accessToken && refreshToken) {
+      // Restore or refresh access token if expired, expiring soon, or missing while refreshToken exists
+      if (refreshToken) {
         try {
           const { isTokenExpiringSoon, refreshAccessTokenSilently, scheduleNextRefresh } = require('../services/tokenRefreshScheduler');
-          if (isTokenExpiringSoon(accessToken, 0)) {
-            // Already expired: refresh before marking initialized
+          if (!accessToken || isTokenExpiringSoon(accessToken, 0)) {
+            console.info('[AuthDiag] init_refresh_attempt', { reason: !accessToken ? 'missing_access_token' : 'expired_access_token' });
             const renewedToken = await refreshAccessTokenSilently().catch(() => null);
+            console.info('[AuthDiag] init_refresh_result', {
+              renewed: Boolean(renewedToken),
+              epochUnchanged: startEpoch === sessionEpoch,
+            });
+            if (startEpoch !== sessionEpoch) {
+              set({ isInitialized: true });
+              return;
+            }
             if (renewedToken) {
               accessToken = renewedToken;
             }
           } else if (isTokenExpiringSoon(accessToken, 60)) {
+            console.info('[AuthDiag] init_refresh_background');
             // Expiring soon but still valid: refresh in background without blocking startup
             refreshAccessTokenSilently().catch(() => {});
           } else {
             scheduleNextRefresh(accessToken);
           }
-        } catch (_) {}
+        } catch (refreshSetupErr) {
+          console.warn('[AuthDiag] init_refresh_setup_error', { error: refreshSetupErr?.message || 'unknown' });
+        }
       }
 
-      set({ 
-        accessToken, 
-        refreshToken, 
-        user, 
-        isInitialized: true 
+      if (startEpoch !== sessionEpoch) {
+        set({ isInitialized: true });
+        return;
+      }
+
+      console.info('[AuthDiag] init_complete', {
+        authenticated: Boolean(accessToken),
+        hasRefreshToken: Boolean(get().refreshToken || refreshToken),
+        hasUser: Boolean(user?._id || user?.id),
+      });
+
+      set({
+        accessToken,
+        refreshToken: get().refreshToken || refreshToken,
+        user,
+        isInitialized: true,
       });
     } catch (err) {
+      console.warn('[AuthDiag] init_error_preserving_state', { error: err?.message || 'unknown' });
       set({ isInitialized: true });
     }
   },
@@ -136,114 +293,115 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
+  // Flow 2: Explicit Sign Out (user-initiated)
   logout: async () => {
+    if (activeTeardownPromise) return activeTeardownPromise;
+
+    sessionEpoch += 1;
     const logoutUserId = get().user?._id || get().user?.id || null;
-    console.log('[Logout] Starting complete logout cleanup...');
-    try {
-      const { stopProactiveRefresh } = require('../services/tokenRefreshScheduler');
-      stopProactiveRefresh();
-    } catch (_) {}
-    // Remove the installation while its token and authenticated session still exist.
-    const { unregisterPushNotifications } = await import('../services/pushNotificationService');
-    await unregisterPushNotifications({ expectedUserId: logoutUserId });
-    try {
-      const refreshToken = get().refreshToken;
-      if (refreshToken) {
-        console.log('[Logout] Dispatched server logout request for token expiration');
-        authAPI.logout(refreshToken).catch(() => {});
-      }
-    } catch (e) {
-      console.log('[Logout] Server logout notification error (non-blocking):', e.message);
-    }
-    
-    // Clear API cache
-    console.log('[Logout] Clearing API cache...');
-    clearApiCache();
+    const refreshToken = get().refreshToken || (await secureGet('chat_refresh_token').catch(() => null));
 
-    // Clear auth data from storage
-    console.log('[Logout] Clearing Secure Store keys...');
-    await secureMultiRemove([
-      'chat_access_token',
-      'chat_refresh_token',
-      'flowtask_token',
-      'pending_invite_code',
-    ]).catch((err) => console.log('[Logout] Secure store clearing error:', err?.message));
-    console.log('[Logout] Secure Store keys cleared.');
+    activeTeardownPromise = (async () => {
+      console.log('[Logout] Starting explicit sign-out cleanup...');
+      try {
+        const { stopProactiveRefresh } = require('../services/tokenRefreshScheduler');
+        stopProactiveRefresh();
+      } catch (_) {}
 
-    console.log('[Logout] Clearing all AsyncStorage keys...');
-    try {
-      const AsyncStorage = require('@react-native-async-storage/async-storage').default;
-      const keys = (await AsyncStorage.getAllKeys()).filter(key => key !== 'push_installation_id');
-      console.log('[Logout] Found AsyncStorage keys to remove:', keys);
-      if (keys.length > 0) {
-        await AsyncStorage.multiRemove(keys);
-      }
-      console.log('[Logout] AsyncStorage successfully cleared.');
-    } catch (err) {
-      console.log('[Logout] AsyncStorage clearing error:', err?.message);
-    }
-    
-    // Clear auth store state
-    console.log('[Logout] Resetting auth store state in memory...');
-    set({ accessToken: null, refreshToken: null, user: null, error: null });
-    console.log('[Logout] Auth store reset.');
+      try {
+        const { disconnectSocket } = require('../services/socket');
+        disconnectSocket();
+      } catch (_) {}
 
-    // Clear all other stores to prevent data leakage between sessions
-    try {
-      console.log('[Logout] Resetting in-memory Zustand store states...');
-      const { useChannelStore } = await import('./channelStore');
-      const { useChatStore } = await import('./chatStore');
-      const { useThreadStore } = await import('./threadStore');
-      const { useLaterStore } = await import('./laterStore');
-      const { useDraftStore } = await import('./draftStore');
-      const { useScheduledStore } = await import('./scheduledStore');
-      const { useWorkspaceStore } = await import('./workspaceStore');
-      const { useUIStore } = await import('./uiStore');
-      const { useNotificationStore } = await import('./notificationStore');
-      const { useNotificationPrefStore } = await import('./notificationPrefStore');
-      const { useUserProfileStore } = await import('./userProfileStore');
+      try {
+        const SocketManager = require('../chat/services/SocketManager').default;
+        SocketManager?.disconnect?.();
+      } catch (_) {}
 
-      useUserProfileStore.getState().clearProfiles();
+      const [pushToken, installationId] = await Promise.all([
+        storage.getItem('expo_push_token').catch(() => null),
+        storage.getItem('push_installation_id').catch(() => null),
+      ]);
 
-      useChannelStore.setState({ activeChannelId: null, unreads: {} });
-      console.log('[Logout] Channel store reset.');
-      useChatStore.setState({ messagesByChannel: {}, hasMore: {}, typingByChannel: {}, connectionStatus: 'disconnected' });
-      console.log('[Logout] Chat store reset.');
-      
-      if (useThreadStore.getState().clearThreads) {
-        useThreadStore.getState().clearThreads();
-        console.log('[Logout] Thread store reset.');
+      // Unregister push BEFORE clearing API cache so DELETE /push/fcm-token stays authenticated
+      try {
+        const { unregisterPushNotifications } = require('../services/pushNotificationService');
+        await unregisterPushNotifications({ expectedUserId: logoutUserId });
+      } catch (e) {
+        console.log('[Logout] Push unregister error (non-blocking):', e?.message);
       }
-      if (useLaterStore.getState().clearSavedMessages) {
-        useLaterStore.getState().clearSavedMessages();
-        console.log('[Logout] Later store reset.');
+
+      // Revoke refresh token & device binding on server (bounded timeout so offline sign-out doesn't hang)
+      try {
+        if (refreshToken || pushToken || installationId) {
+          await Promise.race([
+            authAPI.logout({ refreshToken, pushToken, installationId }),
+            new Promise((resolve) => setTimeout(resolve, 5000)),
+          ]).catch(() => {});
+        }
+      } catch (e) {
+        console.log('[Logout] Server logout notification error (non-blocking):', e?.message);
       }
-      if (useDraftStore.getState().clearAllDrafts) {
-        useDraftStore.getState().clearAllDrafts();
-        console.log('[Logout] Draft store reset.');
-      }
-      if (useScheduledStore.getState().clearScheduledMessages) {
-        useScheduledStore.getState().clearScheduledMessages();
-        console.log('[Logout] Scheduled store reset.');
-      }
-      if (useWorkspaceStore.getState().clearWorkspaceState) {
-        useWorkspaceStore.getState().clearWorkspaceState();
-        console.log('[Logout] Workspace store reset.');
-      }
-      if (useNotificationStore.getState().clearNotifications) {
-        useNotificationStore.getState().clearNotifications();
-        console.log('[Logout] Notification store reset.');
-      }
-      if (useNotificationPrefStore.getState().clearPreferences) {
-        useNotificationPrefStore.getState().clearPreferences();
-        console.log('[Logout] Notification pref store reset.');
-      }
-      useUIStore.setState({ isDrawerOpen: false });
-      console.log('[Logout] UI store reset.');
-      console.log('[Logout] Complete logout cleanup finished successfully.');
-    } catch (e) {
-      console.log('[Logout] Store state reset warning:', e?.message);
-    }
+
+      await teardownLocalSession({ set, reason: 'explicit_logout' });
+      console.log('[Logout] Explicit sign-out finished.');
+    })().finally(() => {
+      activeTeardownPromise = null;
+    });
+
+    return activeTeardownPromise;
+  },
+
+  // Flow 3: Security-Driven Session Invalidation (only when backend explicitly revokes refresh token)
+  invalidateSession: async (reason = 'session_revoked') => {
+    if (activeTeardownPromise) return activeTeardownPromise;
+
+    sessionEpoch += 1;
+    const userId = get().user?._id || get().user?.id || null;
+    const refreshToken = get().refreshToken || (await secureGet('chat_refresh_token').catch(() => null));
+
+    activeTeardownPromise = (async () => {
+      console.warn(`[Auth] Invalidating session (${reason})...`);
+      try {
+        const { stopProactiveRefresh } = require('../services/tokenRefreshScheduler');
+        stopProactiveRefresh();
+      } catch (_) {}
+
+      try {
+        const { disconnectSocket } = require('../services/socket');
+        disconnectSocket();
+      } catch (_) {}
+
+      try {
+        const SocketManager = require('../chat/services/SocketManager').default;
+        SocketManager?.disconnect?.();
+      } catch (_) {}
+
+      const [pushToken, installationId] = await Promise.all([
+        storage.getItem('expo_push_token').catch(() => null),
+        storage.getItem('push_installation_id').catch(() => null),
+      ]);
+
+      try {
+        const { unregisterPushNotifications } = require('../services/pushNotificationService');
+        await unregisterPushNotifications({ expectedUserId: userId });
+      } catch (_) {}
+
+      try {
+        if (refreshToken || pushToken || installationId) {
+          await Promise.race([
+            authAPI.logout({ refreshToken, pushToken, installationId }),
+            new Promise((resolve) => setTimeout(resolve, 3000)),
+          ]).catch(() => {});
+        }
+      } catch (_) {}
+
+      await teardownLocalSession({ set, reason });
+    })().finally(() => {
+      activeTeardownPromise = null;
+    });
+
+    return activeTeardownPromise;
   },
 
   // Update user role (for socket events, no API call)

@@ -18,6 +18,17 @@ import { isContentEmpty } from '../utils/draftUtils'
  * @param {string|null} threadId - optional thread ID
  * @param {React.RefObject} editorRef - ref to the editor instance
  */
+function mapPendingFileToAttachment(file) {
+  return {
+    fileId: file._id || file.fileId,
+    fileName: file.fileName || file.name || '',
+    mimeType: file.mimeType || file.type || '',
+    fileSize: file.fileSize ?? file.size ?? 0,
+    url: file.url || file.secureUrl || '',
+    thumbnailUrl: file.thumbnailUrl || null,
+  }
+}
+
 export default function useDraftAutoSave(conversationId, threadId, editorRef, pendingFilesRef, onDiscard) {
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
   const setDraft = useDraftStore((s) => s.setDraft)
@@ -38,14 +49,7 @@ export default function useDraftAutoSave(conversationId, threadId, editorRef, pe
     if (conversationId !== lastConversationRef.current) return false
     const { html, text, mentions } = ed.getContent()
     const trimmed = (text || '').trim()
-    const attachments = (pendingFilesRef?.current || []).map((file) => ({
-      fileId: file._id || file.fileId,
-      fileName: file.fileName || file.name || '',
-      mimeType: file.mimeType || file.type || '',
-      fileSize: file.fileSize ?? file.size ?? 0,
-      url: file.url || file.secureUrl || '',
-      thumbnailUrl: file.thumbnailUrl || null,
-    }))
+    const attachments = (pendingFilesRef?.current || []).map(mapPendingFileToAttachment)
 
     if (isContentEmpty(html, text) && attachments.length === 0) {
       if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
@@ -109,9 +113,13 @@ export default function useDraftAutoSave(conversationId, threadId, editorRef, pe
       // Save draft for the channel we're leaving
       const ed = editorRef?.current
       if (ed) {
-        const { html, text } = ed.getContent()
-        if (!isContentEmpty(html, text)) {
-          setDraft(lastConversationRef.current, html, text, activeWorkspaceId, threadId)
+        const { html, text, mentions } = ed.getContent()
+        const attachments = (pendingFilesRef?.current || []).map(mapPendingFileToAttachment)
+        if (!isContentEmpty(html, text) || attachments.length > 0) {
+          setDraft(lastConversationRef.current, html, text, activeWorkspaceId, threadId, {
+            mentions,
+            attachments,
+          })
         } else {
           clearDraft(lastConversationRef.current, activeWorkspaceId, threadId)
         }
@@ -122,7 +130,7 @@ export default function useDraftAutoSave(conversationId, threadId, editorRef, pe
     }
     lastConversationRef.current = conversationId
     lastContentRef.current = ''
-  }, [conversationId, setDraft, clearDraft, activeWorkspaceId, threadId, editorRef, flushTimers])
+  }, [conversationId, setDraft, clearDraft, activeWorkspaceId, threadId, editorRef, pendingFilesRef, flushTimers])
 
   // ─── Restore draft on mount / conversation change ─────────────────
 

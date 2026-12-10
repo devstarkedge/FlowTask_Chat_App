@@ -259,6 +259,9 @@ const chatUserSchema = new Schema({
     expiresAt: { type: Date, required: true },
     createdAt: { type: Date, default: Date.now },
     userAgent: { type: String, default: '' },
+    rotatedAt: { type: Date, default: null },
+    graceUntil: { type: Date, default: null },
+    replacedByTokenHash: { type: String, default: null },
   }],
 
   // ─── Login Lockout (brute-force protection) ──────────────────────────

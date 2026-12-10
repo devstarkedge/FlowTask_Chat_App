@@ -510,7 +510,7 @@ export const refresh = asyncHandler(async (req, res) => {
  * Revoke the current refresh token.
  */
 export const logout = asyncHandler(async (req, res) => {
-  const { refreshToken } = req.body;
+  const { refreshToken, pushToken, installationId } = req.body || {};
 
   // Derive userId: prefer req.user (if protect ran), else decode the refresh token
   let userId = req.user?._id;
@@ -526,6 +526,24 @@ export const logout = asyncHandler(async (req, res) => {
 
   if (userId) {
     await authService.logout(userId, refreshToken);
+    if (pushToken || installationId) {
+      try {
+        const [{ removeFCMToken }, { default: DeviceInstallation }] = await Promise.all([
+          import('../../services/push.service.js'),
+          import('../push/DeviceInstallation.model.js'),
+        ]);
+        if (pushToken) {
+          await removeFCMToken(userId, pushToken).catch(() => {});
+        }
+        await DeviceInstallation.unbindInstallation({
+          installationId: installationId || null,
+          userId,
+          pushToken: pushToken || null,
+        }).catch(() => {});
+      } catch (err) {
+        logger.warn('Device push unbind during logout failed (non-blocking)', { userId, error: err?.message });
+      }
+    }
   }
 
   res.status(200).json({

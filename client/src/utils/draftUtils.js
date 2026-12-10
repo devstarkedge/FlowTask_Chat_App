@@ -62,3 +62,17 @@ export function isContentEmpty(html, text) {
   const stripped = stripHtmlTags(trimmedHtml)
   return !stripped
 }
+
+/**
+ * Determine if a stored draft has meaningful text/HTML content or attachments.
+ *
+ * @param {object|null|undefined} draft
+ * @returns {boolean}
+ */
+export function hasDraftContent(draft) {
+  if (!draft) return false
+  const hasAttachments =
+    (draft.attachments?.length || 0) > 0 ||
+    (draft.fileReferences?.length || 0) > 0
+  return !isContentEmpty(draft.html, draft.text) || hasAttachments
+}

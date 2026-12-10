@@ -18,7 +18,8 @@ import { mapFlowTaskPlanToChatPlan } from '../../config/constants.js';
 // Grace period cache for recently rotated refresh tokens to prevent race conditions
 // when concurrent mobile/desktop requests arrive at almost the exact same instant.
 const rotatedTokenGraceCache = new Map();
-const ROTATION_GRACE_WINDOW_MS = 60 * 1000; // 60 seconds grace window
+const ROTATION_GRACE_WINDOW_MS = 60 * 1000; // 60 seconds fast in-memory grace window
+const DB_ROTATION_GRACE_MS = 5 * 60 * 1000; // 5 minutes persistent DB grace window across restarts/network drops
 
 // Periodic cleanup of expired grace entries
 setInterval(() => {
@@ -339,9 +340,11 @@ class AuthService {
 
     // Check that this refresh token exists in the user's stored tokens
     const tokenHash = tokenService.hashToken(refreshToken);
+    const now = new Date();
     const storedToken = user.refreshTokens.find((t) => t.tokenHash === tokenHash);
+
     if (!storedToken) {
-      // Check if this token was recently rotated within the grace period window
+      // Fallback: check in-memory grace cache
       const graceEntry = rotatedTokenGraceCache.get(tokenHash);
       if (graceEntry && (Date.now() - graceEntry.rotatedAt < ROTATION_GRACE_WINDOW_MS)) {
         logger.info('Refresh token matched recent rotation grace window, returning rotated token pair', {
@@ -353,26 +356,69 @@ class AuthService {
         };
       }
 
-      // Token is not found in active tokens or grace cache
       logger.warn('Refresh token is invalid or already revoked', { userId: user._id });
       throw new UnauthorizedError('Refresh token has been revoked');
     }
 
-    // Rotate: remove old token
-    await userRepository.removeRefreshToken(user._id, tokenHash);
+    if (storedToken.graceUntil) {
+      // Token was already rotated; check if it's still within the persistent grace window
+      if (new Date(storedToken.graceUntil) <= now) {
+        await userRepository.removeRefreshToken(user._id, tokenHash);
+        logger.warn('Rotated refresh token grace window expired', { userId: user._id });
+        throw new UnauthorizedError('Refresh token has been revoked');
+      }
+
+      // Fast path: return cached pair for simultaneous retries
+      const graceEntry = rotatedTokenGraceCache.get(tokenHash);
+      if (graceEntry && (Date.now() - graceEntry.rotatedAt < ROTATION_GRACE_WINDOW_MS)) {
+        logger.info('Refresh token matched recent rotation grace window, returning rotated token pair', {
+          userId: user._id,
+        });
+        return {
+          accessToken: graceEntry.accessToken,
+          refreshToken: graceEntry.refreshToken,
+        };
+      }
+
+      // Persistent grace path (e.g. server restarted or >60s network drop):
+      // Only allow recovery if the successor token is still active (not yet used or revoked).
+      const successor = storedToken.replacedByTokenHash
+        ? user.refreshTokens.find((t) => t.tokenHash === storedToken.replacedByTokenHash && !t.graceUntil)
+        : null;
+      if (!successor) {
+        await userRepository.removeRefreshToken(user._id, tokenHash);
+        logger.warn('Refresh token successor already consumed or revoked', { userId: user._id });
+        throw new UnauthorizedError('Refresh token has been revoked');
+      }
+
+      logger.info('Recovering mobile/client refresh within persistent DB grace window', { userId: user._id });
+      await userRepository.removeRefreshToken(user._id, tokenHash);
+      await userRepository.removeRefreshToken(user._id, successor.tokenHash);
+    }
 
     // Issue new token pair
     const newAccessToken = tokenService.issueAccessToken({ id: user._id.toString() });
     const newRefreshToken = tokenService.issueRefreshToken({ id: user._id.toString() });
+    const newTokenHash = tokenService.hashToken(newRefreshToken);
+
+    if (!storedToken.graceUntil) {
+      // Mark old token as rotated with a bounded persistent grace window
+      await userRepository.markRefreshTokenRotated(user._id, tokenHash, {
+        rotatedAt: now,
+        graceUntil: new Date(now.getTime() + DB_ROTATION_GRACE_MS),
+        replacedByTokenHash: newTokenHash,
+      });
+    }
 
     // Store new hashed refresh token
     await userRepository.addRefreshToken(user._id, {
-      tokenHash: tokenService.hashToken(newRefreshToken),
+      tokenHash: newTokenHash,
       expiresAt: tokenService.refreshTokenExpiryDate(),
       userAgent,
     });
+    await userRepository.pruneExpiredRefreshTokens(user._id);
 
-    // Cache the old token hash in grace cache for 60 seconds so parallel/delayed requests get the new pair
+    // Cache the old token hash in grace cache for 60 seconds so parallel/delayed requests get the same pair
     rotatedTokenGraceCache.set(tokenHash, {
       accessToken: newAccessToken,
       refreshToken: newRefreshToken,
@@ -387,13 +433,19 @@ class AuthService {
   // ═══════════════════════════════════════════════════════════════════════
 
   /**
-   * Logout: revoke a specific refresh token.
+   * Logout: revoke a specific refresh token (and any grace-linked successor).
    * @param {string} userId
    * @param {string} refreshToken
    */
   async logout(userId, refreshToken) {
     if (refreshToken) {
       const tokenHash = tokenService.hashToken(refreshToken);
+      rotatedTokenGraceCache.delete(tokenHash);
+      const user = await userRepository.findById(userId);
+      const entry = user?.refreshTokens?.find((t) => t.tokenHash === tokenHash);
+      if (entry?.replacedByTokenHash) {
+        await userRepository.removeRefreshToken(userId, entry.replacedByTokenHash);
+      }
       await userRepository.removeRefreshToken(userId, tokenHash);
     }
     logger.info('User logged out', { userId });

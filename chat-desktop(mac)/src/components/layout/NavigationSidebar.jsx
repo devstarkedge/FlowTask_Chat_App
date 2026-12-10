@@ -31,7 +31,7 @@ import {
 } from "../../utils/chatRoutes";
 import { useDraftStore, countWorkspaceDrafts } from "../../stores/draftStore";
 import { useNotificationStore } from "../../stores/notificationStore";
-import { isContentEmpty } from "../../utils/draftUtils";
+import { hasDraftContent } from "../../utils/draftUtils";
 import SidebarContainer from "./sidebar/SidebarContainer";
 import SidebarItem from "./sidebar/SidebarItem";
 import SidebarSection from "./sidebar/SidebarSection";
@@ -104,7 +104,7 @@ export default function NavigationSidebar({
     const key = `${activeWorkspaceId}:${channelId}:root`;
     const draft = drafts[key];
     if (!draft) return false;
-    return !isContentEmpty(draft.html, draft.text);
+    return hasDraftContent(draft);
   };
 
   const [expandedSections, setExpandedSections] = useState({

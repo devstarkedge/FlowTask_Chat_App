@@ -178,6 +178,7 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
 
   const handleDiscard = useCallback(() => {
     setHasContent(false)
+    pendingFilesRef.current = []
     setPendingFiles([])
   }, [])
 
@@ -227,8 +228,35 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
 
     const hasContent = await restoreDraft()
 
+    // Restore any saved attachment drafts from localStorage
     if (!cancelled) {
-      setHasContent(!!hasContent)
+      try {
+        const { getDraft } = useDraftStore.getState()
+        const savedDraft = getDraft(channelId, activeWorkspaceId, threadId || null)
+        if (savedDraft?.attachments?.length > 0) {
+          const restoredFiles = savedDraft.attachments
+            .filter((a) => a.fileId && a.url)
+            .map((a) => ({
+              _id: a.fileId,
+              fileName: a.fileName || '',
+              mimeType: a.mimeType || '',
+              fileSize: a.fileSize || 0,
+              url: a.url,
+              thumbnailUrl: a.thumbnailUrl || null,
+              restored: true,
+            }))
+          if (restoredFiles.length > 0) {
+            pendingFilesRef.current = restoredFiles
+            setPendingFiles(restoredFiles)
+          }
+        }
+      } catch {
+        /* store not hydrated yet — skip */
+      }
+    }
+
+    if (!cancelled) {
+      setHasContent(!!hasContent || pendingFilesRef.current.length > 0)
       requestAnimationFrame(() => editorRef.current?.focus())
     }
   }
@@ -239,7 +267,7 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
     cancelled = true
     if (rafId) cancelAnimationFrame(rafId)
   }
-}, [channelId, activeWorkspaceId, restoreDraft])
+}, [channelId, activeWorkspaceId, restoreDraft, threadId])
   // ─── Typing ──────────────────────────────────────────────────────────────
 
   const handleTyping = useCallback(() => {
@@ -300,7 +328,12 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
       setUploadingFiles((prev) =>
         prev.filter((f) => !localPreviews.some((lp) => lp.localId === f.localId))
       )
-      setPendingFiles((prev) => [...prev, ...data.data.files])
+      setPendingFiles((prev) => {
+        const updated = [...prev, ...data.data.files]
+        pendingFilesRef.current = updated
+        requestAnimationFrame(() => saveDraftLocal())
+        return updated
+      })
     } catch (error) {
       localPreviews.forEach(({ preview }) => { if (preview) URL.revokeObjectURL(preview) })
       setUploadingFiles((prev) =>
@@ -377,6 +410,7 @@ export default function MessageInput({ channelId, threadId, placeholder }) {
     // Optimistic UX: clear composer immediately so next message can be sent right away.
     ed.clear()
     setHasContent(false)
+    pendingFilesRef.current = []
     setPendingFiles([])
     clearDraft(submitChannelId, activeWorkspaceId, submitThreadId)
 

@@ -149,15 +149,45 @@ class UserRepository {
   }
 
   /**
-   * Remove a specific refresh token by hash.
+   * Remove a specific refresh token by hash (and any grace-linked predecessor/successor).
    * @param {string} userId
    * @param {string} tokenHash
    * @returns {Promise<ChatUser|null>}
    */
   async removeRefreshToken(userId, tokenHash) {
     return ChatUser.findByIdAndUpdate(userId, {
-      $pull: { refreshTokens: { tokenHash } },
+      $pull: {
+        refreshTokens: {
+          $or: [
+            { tokenHash },
+            { replacedByTokenHash: tokenHash },
+          ],
+        },
+      },
     }, { returnDocument: 'after' }).exec();
+  }
+
+  /**
+   * Mark an existing refresh token as rotated with a bounded grace window
+   * so network drops, client timeouts, or server restarts don't falsely revoke
+   * a valid mobile session.
+   * @param {string} userId
+   * @param {string} tokenHash
+   * @param {{ rotatedAt: Date, graceUntil: Date, replacedByTokenHash: string }} graceData
+   * @returns {Promise<ChatUser|null>}
+   */
+  async markRefreshTokenRotated(userId, tokenHash, { rotatedAt, graceUntil, replacedByTokenHash }) {
+    return ChatUser.findOneAndUpdate(
+      { _id: userId, 'refreshTokens.tokenHash': tokenHash },
+      {
+        $set: {
+          'refreshTokens.$.rotatedAt': rotatedAt,
+          'refreshTokens.$.graceUntil': graceUntil,
+          'refreshTokens.$.replacedByTokenHash': replacedByTokenHash,
+        },
+      },
+      { returnDocument: 'after' },
+    ).exec();
   }
 
   /**
@@ -172,13 +202,21 @@ class UserRepository {
   }
 
   /**
-   * Remove expired refresh tokens for a user.
+   * Remove expired refresh tokens (and expired grace entries) for a user.
    * @param {string} userId
    * @returns {Promise<void>}
    */
   async pruneExpiredRefreshTokens(userId) {
+    const now = new Date();
     await ChatUser.findByIdAndUpdate(userId, {
-      $pull: { refreshTokens: { expiresAt: { $lt: new Date() } } },
+      $pull: {
+        refreshTokens: {
+          $or: [
+            { expiresAt: { $lt: now } },
+            { graceUntil: { $ne: null, $lt: now } },
+          ],
+        },
+      },
     });
   }
 

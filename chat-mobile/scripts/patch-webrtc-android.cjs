@@ -172,6 +172,30 @@ patchFile('MediaProjectionService.java', 'Superseded by new MediaProjection laun
   return out;
 });
 
+patchFile('MediaProjectionService.java', 'onTaskRemoved(', (src) =>
+  src.replace(
+    `    @Override
+    public IBinder onBind(Intent intent) {`,
+    `    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        CompletableFuture<Void> fut = startFuture;
+        if (fut != null && !fut.isDone()) {
+            startFuture = null;
+            fut.completeExceptionally(new RuntimeException("MediaProjection service stopped on task removal"));
+        }
+        try {
+            stopForeground(true);
+        } catch (RuntimeException ignored) {
+        }
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {`
+  )
+);
+
 patchFile('MediaProjectionNotification.java', 'smallIcon == 0', (src) =>
   src.replace(
     `                .setSmallIcon(

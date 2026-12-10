@@ -106,18 +106,25 @@ export function startHuddleAudio(channelId,session) {
   return promise;
 }
 
+function handleNativeTaskRemoved(){
+  const active=useHuddleStore.getState().session;
+  if(active?.channelId)audioRequest('leave',{channelId:active.channelId}).catch(()=>{});
+  stopHuddleAudio();
+  useHuddleStore.getState().clear?.();
+}
+
 async function beginHuddleAudio(channelId,session) {
   const epoch=audioEpoch;
-  ensureController();nativeCallAudio(Boolean(useHuddleAudioStore.getState().speaker));
+  ensureController();nativeCallAudio(Boolean(useHuddleAudioStore.getState().speaker),routeState=>update(routeState));
   update({connection:useHuddleAudioStore.getState().joinWithoutMicrophone?'preparing':'requesting-microphone',error:null,errorCode:null});
   let stream;
   try {
     const {inputDeviceId,startMuted,joinWithoutMicrophone}=useHuddleAudioStore.getState();
-    if(joinWithoutMicrophone){await startNativeCallLifetime(false);stream=new MediaStream();}
+    if(joinWithoutMicrophone){await startNativeCallLifetime(false,handleNativeTaskRemoved);stream=new MediaStream();}
     else {
       await microphonePermission();
       if(!currentSession(session,epoch))return;
-      await startNativeCallLifetime(true);
+      await startNativeCallLifetime(true,handleNativeTaskRemoved);
       if(!currentSession(session,epoch))return;
       stream=await microphone.getLocalAudioStream({deviceId:inputDeviceId,onFallback:()=>update({inputDeviceId:''})});
     }
@@ -143,7 +150,7 @@ async function beginHuddleAudio(channelId,session) {
 
 export function stopHuddleAudio() {
   audioEpoch++;starting=null;restarting=null;activeScreenShare=null;microphone.stopLocalStream({stopTracks:microphone.stream!==controller?.stream});stopNativeCallAudio();huddleLogger.debug('CLEANUP');clearTimeout(renewTimer);renewTimer=null;controller?.stop();
-  update({speaker:false,deafened:false,playbackBlocked:false,invitation:null,withoutMicrophone:false,micBusy:false,cameraBusy:false,cameraFacing:'user',screenBusy:false,reconnectDeadline:null});
+  update({speaker:false,audioRoute:'earpiece',availableAudioRoutes:['earpiece','speaker'],deafened:false,playbackBlocked:false,invitation:null,withoutMicrophone:false,micBusy:false,cameraBusy:false,cameraFacing:'user',screenBusy:false,reconnectDeadline:null});
 }
 
 export async function retryHuddleAudio() {
@@ -176,7 +183,7 @@ export async function toggleHuddleMute() {
       const inputDeviceId=useHuddleAudioStore.getState().inputDeviceId;
       await microphonePermission();
       if(!currentSession(session,epoch))return;
-      await startNativeCallLifetime(true);
+      await startNativeCallLifetime(true,handleNativeTaskRemoved);
       if(!currentSession(session,epoch))return;
       stream=await microphone.getLocalAudioStream({deviceId:inputDeviceId,onFallback:()=>update({inputDeviceId:''})});
       if(!currentSession(session,epoch)){releaseStream(stream);return;}
@@ -215,11 +222,13 @@ export async function toggleHuddleCamera() {
     const facing=useHuddleAudioStore.getState().cameraFacing || 'user';
     stream=await captureCameraStream(facing);
     if(!currentSession(session,epoch)){releaseStream(stream);return;}
-    const state=await audioRequest('camera-state',{channelId:session.channelId,enabled:true});
-    if(!currentSession(session,epoch)){releaseStream(stream);return;}
-    if(controller.mediaMode==='sfu'){const config=await audioRequest('audio-config',{channelId:session.channelId});if(!currentSession(session,epoch)){releaseStream(stream);return;}await controller.updateConfiguration(config);}
     const track=stream.getVideoTracks()[0];
     if(track)track.enabled=true;
+    // Show local camera preview immediately after capture; rollback in catch if signaling/produce fails.
+    update({localCameraStream:stream});
+    const state=await audioRequest('camera-state',{channelId:session.channelId,enabled:true});
+    if(!currentSession(session,epoch)){releaseStream(stream);update({localCameraStream:controller?.cameraStream || null});return;}
+    if(controller.mediaMode==='sfu'){const config=await audioRequest('audio-config',{channelId:session.channelId});if(!currentSession(session,epoch)){releaseStream(stream);update({localCameraStream:controller?.cameraStream || null});return;}await controller.updateConfiguration(config);}
     await controller.setCamera(stream);
     if(!currentSession(session,epoch)){releaseStream(stream);return;}
     useHuddleStore.getState().ingest(session.channelId,state.state);
@@ -227,6 +236,7 @@ export async function toggleHuddleCamera() {
   } catch(error){
     releaseStream(stream);
     if(currentSession(session,epoch)){
+      update({localCameraStream:controller?.cameraStream || null});
       audioRequest('camera-state',{channelId:session.channelId,enabled:false}).catch(()=>{});
       update({error:error.name==='NotAllowedError'?'Camera access was denied. Allow Camera in your device settings and try again.':error.name==='NotFoundError'?'No camera was found. Connect a camera and try again.':error.message});
     }

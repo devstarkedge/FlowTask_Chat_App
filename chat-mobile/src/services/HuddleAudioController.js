@@ -116,7 +116,7 @@ export class HuddleAudioController {
       if(audioTrack)peer.audioSender=pc.addTrack(audioTrack,this.stream);
       else peer.audioSender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender;
       if(this.muted && peer.audioSender?.track)peer.audioSender.replaceTrack?.(null)?.catch?.(()=>{});
-      const cameraTrack=this.cameraStream?.getVideoTracks?.()[0];
+      const cameraTrack=this.cameraStream?.getVideoTracks?.().find(t=>t.readyState!=='ended');
       peer.cameraTransceiver=cameraTrack
         ?pc.addTransceiver(cameraTrack,{direction:'sendrecv',streams:[this.cameraStream]})
         :pc.addTransceiver('video',{direction:'sendrecv'});

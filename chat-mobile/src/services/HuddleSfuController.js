@@ -27,7 +27,11 @@ export class HuddleSfuController {
     }
     const microphone=this.audioMixer.track || this.stream.getAudioTracks()[0];
     if(microphone){this.audioProducer=await this.send.produce({track:microphone,appData:{source:'microphone'},stopTracks:false,zeroRtpOnPause:true});if(this.epoch===epoch && this.muted)this.audioProducer.pause();}
-    if(this.cameraStream)this.cameraProducer=await this.send.produce({track:this.cameraStream.getVideoTracks()[0],appData:{source:'camera'},stopTracks:false});
+    if(this.cameraStream){
+      const liveCameraTrack=this.cameraStream.getVideoTracks().find(t=>t.readyState!=='ended');
+      if(liveCameraTrack)this.cameraProducer=await this.send.produce({track:liveCameraTrack,appData:{source:'camera'},stopTracks:false});
+      else{releaseStream(this.cameraStream);this.cameraStream=null;this.update({localCameraStream:null});}
+    }
     if(this.screenStream && this.screenStream.getVideoTracks().some(t=>t.readyState!=='ended'))this.screenProducer=await this.send.produce({track:this.screenStream.getVideoTracks()[0],appData:{source:'screen'},encodings:[{...SCREEN_ENCODING}],codecOptions:{videoGoogleStartBitrate:2000},stopTracks:false});
     this.live(epoch);this.initialized=true;
     const changed=()=>this.requestRefresh(epoch);socket.on('media:changed',changed);changed();this.update({notice:null,error:null});
@@ -47,7 +51,10 @@ export class HuddleSfuController {
   async refresh(epoch){
     if(!this.initialized || this.epoch!==epoch)return;const producers=await this.request('list');this.live(epoch);const ids=new Set(producers.map(p=>p.id));
     for(const [id,consumer] of this.consumers)if(!ids.has(id)){consumer.close();releaseStream(this.consumerStreams.get(consumer),false);this.consumers.delete(id);}
-    for(const producer of producers){if(this.consumers.has(producer.id))continue;const data=await this.request('consume',{transportId:this.recv.id,producerId:producer.id,rtpCapabilities:this.device.rtpCapabilities});this.live(epoch);const consumer=await this.recv.consume(data);if(this.epoch!==epoch){consumer.close();return;}if(consumer.track)consumer.track.enabled=true;this.consumers.set(producer.id,consumer);await this.request('resume',{consumerId:data.id});this.live(epoch);}
+    for(const producer of producers){if(this.consumers.has(producer.id))continue;const data=await this.request('consume',{transportId:this.recv.id,producerId:producer.id,rtpCapabilities:this.device.rtpCapabilities});this.live(epoch);const consumer=await this.recv.consume(data);if(this.epoch!==epoch){consumer.close();return;}if(consumer.track){consumer.track.enabled=true;if(consumer.track.kind==='video'){consumer.track.onunmute=()=>{if(this.initialized && this.epoch===epoch && this.consumers.get(producer.id)===consumer)this.publishMediaState();};}}this.consumers.set(producer.id,consumer);await this.request('resume',{consumerId:data.id});this.live(epoch);}
+    this.publishMediaState();
+  }
+  publishMediaState(){
     const consumers=[...this.consumers.values()],audio=consumers.filter(c=>c.track.kind==='audio').map(c=>c.track),screen=consumers.find(c=>c.appData.source==='screen');
     const streamFor=consumer=>{let stream=this.consumerStreams.get(consumer);if(!stream){stream=new MediaStream([consumer.track]);this.consumerStreams.set(consumer,stream);}return stream;};
     const remoteAudioStreams=Object.fromEntries(consumers.filter(c=>c.track.kind==='audio').map(c=>[c.appData.sessionId,streamFor(c)]));

@@ -1,8 +1,27 @@
-import {NativeModules,Platform,PermissionsAndroid,NativeEventEmitter} from 'react-native';
+import {NativeModules,Platform,PermissionsAndroid,NativeEventEmitter,DeviceEventEmitter} from 'react-native';
 import {releaseStream} from './releaseStream';
 
 let runtime=null,audio=null;
 let iosPicker=null,pendingCapture=null;
+let audioRouteSubs=[],nativeAudioDevices=new Set(['EARPIECE','SPEAKER_PHONE']),taskRemovedSub=null;
+
+function parseAudioDeviceList(raw){
+  if(Array.isArray(raw))return raw;
+  if(typeof raw==='string'){
+    try{const parsed=JSON.parse(raw);if(Array.isArray(parsed))return parsed;}catch{}
+  }
+  return [];
+}
+
+function buildAudioRouteState(devices,selectedDevice){
+  const hasHeadphone=devices.has('BLUETOOTH') || devices.has('WIRED_HEADSET');
+  const availableAudioRoutes=hasHeadphone?['headphone','earpiece','speaker']:['earpiece','speaker'];
+  let audioRoute='earpiece';
+  if(selectedDevice==='SPEAKER_PHONE')audioRoute='speaker';
+  else if(selectedDevice==='BLUETOOTH' || selectedDevice==='WIRED_HEADSET')audioRoute='headphone';
+  else if(hasHeadphone && selectedDevice!=='EARPIECE')audioRoute='headphone';
+  return {availableAudioRoutes,audioRoute,speaker:audioRoute==='speaker'};
+}
 export function setIOSScreenPickerHandle(handle){iosPicker=handle;}
 export function ensureNativeCalling(){
   if(runtime)return runtime;
@@ -40,20 +59,88 @@ export async function cameraPermission(){
     }
   }
 }
-export function nativeCallAudio(speakerEnabled=false){
+function clearAudioRouteSubs(){
+  for(const sub of audioRouteSubs){try{sub?.remove?.();}catch{}}
+  audioRouteSubs=[];
+}
+
+export function nativeCallAudio(speakerEnabled=false,onAudioRouteChange){
   if(!NativeModules.InCallManager)return;
+  clearAudioRouteSubs();
+  nativeAudioDevices=new Set(['EARPIECE','SPEAKER_PHONE']);
   audio=require('react-native-incall-manager').default;
+  const emitRoute=(selected)=>{
+    if(typeof onAudioRouteChange==='function'){
+      onAudioRouteChange(buildAudioRouteState(nativeAudioDevices,selected));
+    }
+  };
+  const emitter=Platform.OS==='ios'?new NativeEventEmitter(NativeModules.InCallManager):DeviceEventEmitter;
+  if(typeof emitter?.addListener==='function'){
+    if(Platform.OS==='android'){
+      audioRouteSubs.push(
+        emitter.addListener('onAudioDeviceChanged',event=>{
+          const list=parseAudioDeviceList(event?.availableAudioDeviceList);
+          if(list.length)nativeAudioDevices=new Set(list);
+          emitRoute(event?.selectedAudioDevice);
+        })
+      );
+    }
+    audioRouteSubs.push(
+      emitter.addListener('WiredHeadset',event=>{
+        if(event?.isPlugged){
+          nativeAudioDevices.add('WIRED_HEADSET');
+          emitRoute('WIRED_HEADSET');
+        }else{
+          nativeAudioDevices.delete('WIRED_HEADSET');
+          emitRoute(nativeAudioDevices.has('BLUETOOTH')?'BLUETOOTH':'EARPIECE');
+        }
+      }),
+    );
+  }
   audio.start({media:'audio',auto:true});
   audio.setForceSpeakerphoneOn(speakerEnabled?true:null);
+  audio.getIsWiredHeadsetPluggedIn?.().then(res=>{
+    if(res?.isWiredHeadsetPluggedIn){
+      nativeAudioDevices.add('WIRED_HEADSET');
+      if(!speakerEnabled)emitRoute('WIRED_HEADSET');
+    }
+  }).catch(()=>{});
 }
-export async function startNativeCallLifetime(microphone){
+export async function startNativeCallLifetime(microphone,onTaskRemoved){
   if(!NativeModules.TaskChatHuddle)throw new Error('Install the updated native TaskChat build to enable background calling.');
+  taskRemovedSub?.remove?.();
+  taskRemovedSub=null;
+  if(typeof onTaskRemoved==='function' && Platform.OS==='android'){
+    const emitter=typeof NativeEventEmitter==='function'?new NativeEventEmitter(NativeModules.TaskChatHuddle):DeviceEventEmitter;
+    if(typeof emitter?.addListener==='function'){
+      taskRemovedSub=emitter.addListener('taskchat:huddle-task-removed',()=>{onTaskRemoved();});
+    }
+  }
   await NativeModules.TaskChatHuddle.start(Boolean(microphone));
 }
-export function setHuddleSpeaker(enabled){audio?.setForceSpeakerphoneOn(enabled?true:null);}
+export function setHuddleAudioRoute(route){
+  if(!audio)return;
+  if(route==='speaker'){
+    audio.setForceSpeakerphoneOn(true);
+    audio.chooseAudioRoute?.('SPEAKER_PHONE')?.catch?.(()=>{});
+    return;
+  }
+  if(route==='headphone'){
+    audio.setForceSpeakerphoneOn(null);
+    const preferred=nativeAudioDevices.has('BLUETOOTH')?'BLUETOOTH':'WIRED_HEADSET';
+    audio.chooseAudioRoute?.(preferred)?.catch?.(()=>{});
+    return;
+  }
+  audio.setForceSpeakerphoneOn(false);
+  audio.chooseAudioRoute?.('EARPIECE')?.catch?.(()=>{});
+}
+export function setHuddleSpeaker(enabled){
+  if(enabled){setHuddleAudioRoute('speaker');return;}
+  audio?.setForceSpeakerphoneOn(null);
+}
 export function setHuddleMicrophoneMute(muted){audio?.setMicrophoneMute?.(Boolean(muted));}
 export function stopIOSScreenBroadcast(){if(Platform.OS==='ios')NativeModules.TaskChatHuddle?.stopBroadcast?.();}
-export function stopNativeCallAudio(){pendingCapture?.();NativeModules.TaskChatHuddle?.stop();audio?.setMicrophoneMute?.(false);audio?.stop();audio=null;}
+export function stopNativeCallAudio(){clearAudioRouteSubs();taskRemovedSub?.remove?.();taskRemovedSub=null;nativeAudioDevices=new Set(['EARPIECE','SPEAKER_PHONE']);pendingCapture?.();NativeModules.TaskChatHuddle?.stop();audio?.setMicrophoneMute?.(false);audio?.stop();audio=null;}
 export function nativeCaptureDevices(){
   const rtc=ensureNativeCalling();
   if(Platform.OS==='ios')return {

@@ -169,42 +169,50 @@ api.interceptors.request.use((config) => {
 let refreshPromise = null;
 
 export const performRefresh = async () => {
-  const refreshToken = await secureGet('chat_refresh_token');
-  if (!refreshToken) throw new Error('No refresh token');
+  if (refreshPromise) return refreshPromise;
 
-  const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }, { timeout: 15000 });
-  const newAccessToken = data.data?.accessToken;
-  const newRefreshToken = data.data?.refreshToken;
+  refreshPromise = (async () => {
+    const refreshToken = await secureGet('chat_refresh_token');
+    if (!refreshToken) throw new Error('No refresh token');
 
-  if (!newAccessToken) throw new Error('No access token in refresh response');
+    const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken }, { timeout: 15000 });
+    const newAccessToken = data.data?.accessToken;
+    const newRefreshToken = data.data?.refreshToken;
 
-  // Update memory cache immediately
-  cachedToken = newAccessToken;
+    if (!newAccessToken) throw new Error('No access token in refresh response');
 
-  // Update Zustand AuthStore (synchronizes memory, sets tokens, and writes to SecureStore)
-  try {
-    const { useAuthStore } = require('../stores/authStore');
-    await useAuthStore.getState().setTokens(newAccessToken, newRefreshToken);
-  } catch (_) {
-    await secureSet('chat_access_token', newAccessToken);
-    if (newRefreshToken) {
-      await secureSet('chat_refresh_token', newRefreshToken);
+    // Update memory cache immediately
+    cachedToken = newAccessToken;
+
+    // Update Zustand AuthStore (synchronizes memory, sets tokens, and writes to SecureStore)
+    try {
+      const { useAuthStore } = require('../stores/authStore');
+      await useAuthStore.getState().setTokens(newAccessToken, newRefreshToken);
+    } catch (_) {
+      await secureSet('chat_access_token', newAccessToken);
+      if (newRefreshToken) {
+        await secureSet('chat_refresh_token', newRefreshToken);
+      }
     }
-  }
 
-  // Update live socket authentication token
-  try {
-    const { updateSocketToken } = require('./socket');
-    updateSocketToken(newAccessToken);
-  } catch (_) {}
+    // Update live socket authentication token
+    try {
+      const { updateSocketToken } = require('./socket');
+      updateSocketToken(newAccessToken);
+    } catch (_) {}
 
-  // Schedule next proactive refresh
-  try {
-    const { scheduleNextRefresh } = require('./tokenRefreshScheduler');
-    scheduleNextRefresh(newAccessToken);
-  } catch (_) {}
+    // Schedule next proactive refresh
+    try {
+      const { scheduleNextRefresh } = require('./tokenRefreshScheduler');
+      scheduleNextRefresh(newAccessToken);
+    } catch (_) {}
 
-  return newAccessToken;
+    return newAccessToken;
+  })().finally(() => {
+    refreshPromise = null;
+  });
+
+  return refreshPromise;
 };
 
 // Response interceptor — handle 401 and token refresh, and auto-sync presence
@@ -301,15 +309,8 @@ api.interceptors.response.use(
         return api(originalRequest);
       }
 
-      // Use shared promise so concurrent 401s share a single refresh
-      if (!refreshPromise) {
-        refreshPromise = performRefresh().finally(() => {
-          refreshPromise = null;
-        });
-      }
-
       try {
-        const newToken = await refreshPromise;
+        const newToken = await performRefresh();
         originalRequest.headers.Authorization = `Bearer ${newToken}`;
         return api(originalRequest);
       } catch (refreshError) {

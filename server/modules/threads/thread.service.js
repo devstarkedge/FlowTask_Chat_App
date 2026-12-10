@@ -8,6 +8,7 @@ import { parsePagination, cursorPaginationResponse, buildCursorFilter } from '..
 import logger from '../../utils/logger.js';
 import { SOCKET_EVENTS } from '../../config/constants.js';
 import { NotFoundError, ForbiddenError, ValidationError } from '../../middleware/errorHandler.js';
+import { decryptMessageData } from '../../services/encryption/messageEncryption.service.js';
 
 /**
  * Thread Service — business logic for threaded discussions.
@@ -61,6 +62,10 @@ class ThreadService {
       .lean();
 
     if (!populatedThread) populatedThread = thread.toObject ? thread.toObject() : thread;
+
+    if (populatedThread?.rootMessageId && typeof populatedThread.rootMessageId === 'object') {
+      decryptMessageData(populatedThread.rootMessageId, workspaceId || populatedThread.workspaceId);
+    }
 
     // Decorate the channel for DM naming if it's a DM
     if (populatedThread.channelId && populatedThread.channelId.type === 'dm') {

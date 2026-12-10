@@ -98,53 +98,15 @@ export async function refreshAccessTokenSilently() {
     logger.info('[TokenRefreshScheduler] Proactively renewing access token in background...');
 
     try {
-      const refreshToken = await secureGet('chat_refresh_token');
-      if (!refreshToken) {
+      const { performRefresh } = require('./api');
+      const newAccess = await performRefresh();
+      logger.info('[TokenRefreshScheduler] Token proactively renewed successfully.');
+      return newAccess;
+    } catch (error) {
+      if (error?.message === 'No refresh token') {
         logger.warn('[TokenRefreshScheduler] No refresh token found in secure storage');
         return null;
       }
-
-      const baseURL = ENV.API_BASE_URL;
-      const { data } = await axios.post(
-        `${baseURL}/auth/refresh`,
-        { refreshToken },
-        { headers: { 'Content-Type': 'application/json' }, timeout: 15000 }
-      );
-
-      const newAccess = data.data?.accessToken;
-      const newRefresh = data.data?.refreshToken;
-
-      if (!newAccess) {
-        throw new Error('No access token returned from refresh endpoint');
-      }
-
-      // Update SecureStore & Zustand AuthStore
-      try {
-        const { useAuthStore } = require('../stores/authStore');
-        await useAuthStore.getState().setTokens(newAccess, newRefresh);
-      } catch (storeErr) {
-        await secureSet('chat_access_token', newAccess);
-        if (newRefresh) {
-          await secureSet('chat_refresh_token', newRefresh);
-        }
-      }
-
-      // Update API module cache
-      try {
-        const { setCachedToken } = require('./api');
-        setCachedToken(newAccess);
-      } catch (_) {}
-
-      // Update live socket authentication token
-      try {
-        const { updateSocketToken } = require('./socket');
-        updateSocketToken(newAccess);
-      } catch (_) {}
-
-      logger.info('[TokenRefreshScheduler] Token proactively renewed successfully.');
-      scheduleNextRefresh(newAccess);
-      return newAccess;
-    } catch (error) {
       if (isAuthRevokedOrInvalid(error)) {
         logger.warn('[TokenRefreshScheduler] Server explicitly rejected refresh token:', error?.message);
         try {

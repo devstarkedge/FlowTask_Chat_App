@@ -70,6 +70,7 @@ import {
 } from '../../../services/huddleAudioService';
 import {
   getNativeVideoView,
+  setHuddleAudioRoute,
   setHuddleSpeaker,
   getIOSScreenPicker,
   setIOSScreenPickerHandle,
@@ -106,16 +107,20 @@ function hasLiveVideoTrack(stream) {
   );
 }
 
-function Video({ stream, self = false, mirror, zOrder = 0, objectFit = 'cover', style }) {
+function Video({ stream, self = false, mirror, zOrder = 1, objectFit = 'cover', style }) {
   const RTCView = getNativeVideoView();
   const shouldMirror = typeof mirror === 'boolean' ? mirror : self;
+  // On Android, HuddleOverlay renders inside <Modal> (a separate Dialog window) where
+  // zOrder 0/1 SurfaceViews sit behind the opaque Dialog window; zOrder 2 (setZOrderOnTop)
+  // ensures both local preview and remote video render above the Dialog surface.
+  const resolvedZOrder = Platform.OS === 'android' ? Math.max(zOrder, 2) : zOrder;
   return stream && RTCView ? (
     <RTCView
       key={`${stream.id || stream.toURL()}-${self ? 'self' : 'remote'}`}
       streamURL={stream.toURL()}
       objectFit={objectFit}
       mirror={shouldMirror}
-      zOrder={zOrder}
+      zOrder={resolvedZOrder}
       style={style || { width: '100%', height: '100%' }}
     />
   ) : null;
@@ -502,6 +507,10 @@ export default function HuddleOverlay() {
   const [joining, setJoining] = useState(false);
   const [inviteError, setInviteError] = useState('');
   const speaker = Boolean(audio.speaker);
+  const availableAudioRoutes = Array.isArray(audio.availableAudioRoutes) && audio.availableAudioRoutes.length
+    ? audio.availableAudioRoutes
+    : ['earpiece', 'speaker'];
+  const audioRoute = audio.audioRoute || (speaker ? 'speaker' : 'earpiece');
   const [screenFullscreen, setScreenFullscreen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [addPeopleOpen, setAddPeopleOpen] = useState(false);
@@ -569,16 +578,18 @@ export default function HuddleOverlay() {
   );
   const displayPeople = useMemo(() => {
     if (!joined) return people;
-    if (people.length > 0) return people;
-    return [
-      {
-        id: session?.id || 'self',
-        userId: user?._id ? String(user._id) : undefined,
-        name: user?.name || 'You',
-        avatar: user?.avatar || null,
-        muted: audio.muted,
-      },
-    ];
+    const selfFallback = {
+      id: session?.id || 'self',
+      userId: user?._id ? String(user._id) : undefined,
+      name: user?.name || 'You',
+      avatar: user?.avatar || null,
+      muted: audio.muted,
+    };
+    if (people.length === 0) return [selfFallback];
+    if (session?.id && !people.some(p => p.id === session.id)) {
+      return [selfFallback, ...people];
+    }
+    return people;
   }, [joined, people, session?.id, user?._id, user?.name, user?.avatar, audio.muted]);
   const headerParticipantCount = joined ? displayPeople.length : people.length;
   const stageWidth = stageSize.width > 0 ? stageSize.width : Math.max(width - 32, 280);
@@ -748,13 +759,14 @@ export default function HuddleOverlay() {
         style={[
           styles.participantCard,
           cardStyle,
+          Platform.OS === 'android' && camera && { backgroundColor: 'transparent', overflow: 'visible' },
           isSpeaking && styles.participantCardSpeaking,
         ]}
       >
         {/* Background / Video Feed / Avatar */}
         {camera ? (
-          <View style={styles.videoFill}>
-            <Video stream={camera} self={isSelf} mirror={mirrorVideo} zOrder={0} objectFit="cover" />
+          <View style={styles.videoFill} collapsable={false}>
+            <Video stream={camera} self={isSelf} mirror={mirrorVideo} zOrder={1} objectFit="cover" />
           </View>
         ) : (
           <View style={styles.avatarCenterWrap}>
@@ -871,13 +883,18 @@ export default function HuddleOverlay() {
           }
         }}
       >
-        <View style={[styles.container, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <View
+          style={[
+            styles.container,
+            { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 16) },
+          ]}
+        >
           <BroadcastPicker />
 
           {/* Fullscreen Shared Screen View */}
           {screenFullscreen && screen ? (
             <View style={styles.fullscreenScreenContainer}>
-              <Video stream={screen} zOrder={0} objectFit="contain" style={{ flex: 1 }} />
+              <Video stream={screen} zOrder={1} objectFit="contain" style={{ flex: 1 }} />
               <Pressable
                 onPress={() => setScreenFullscreen(false)}
                 style={[styles.floatingExitFullscreen, { top: Math.max(insets.top, 16) + 12 }]}
@@ -1019,7 +1036,7 @@ export default function HuddleOverlay() {
                             },
                           ]}
                         >
-                          <Video stream={screen} zOrder={0} objectFit="contain" />
+                          <Video stream={screen} zOrder={1} objectFit="contain" />
                           <View style={styles.screenShareBadge}>
                             <Text style={styles.screenShareBadgeText}>
                               {audio.localScreenStream ? 'Your Screen' : 'Shared Screen'}
@@ -1068,6 +1085,7 @@ export default function HuddleOverlay() {
                         ) : (
                           <ScrollView
                             style={styles.gridScroll}
+                            removeClippedSubviews={false}
                             scrollEnabled={gridLayout.scrollable}
                             contentContainerStyle={[
                               styles.multiGridWrap,
@@ -1152,28 +1170,41 @@ export default function HuddleOverlay() {
                       <Text style={styles.dockLabel}>Video</Text>
                     </View>
 
-                    {/* Speaker Toggle */}
+                    {/* Audio Output Toggle (Ear / Speaker / Headphone) */}
                     <View style={styles.dockItem}>
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={speaker ? 'Switch to earpiece' : 'Switch to speaker'}
+                        accessibilityLabel={`Audio output: ${audioRoute}`}
                         onPress={() => {
-                          const next = !speaker;
-                          audio.update({ speaker: next });
-                          setHuddleSpeaker(next);
+                          const idx = availableAudioRoutes.indexOf(audioRoute);
+                          const nextRoute = availableAudioRoutes[(idx + 1) % availableAudioRoutes.length];
+                          audio.update({ audioRoute: nextRoute, speaker: nextRoute === 'speaker' });
+                          setHuddleAudioRoute(nextRoute);
                         }}
                         style={[
                           styles.dockCircleBtn,
-                          speaker ? styles.dockBtnActiveBlue : styles.dockBtnDark,
+                          audioRoute === 'headphone'
+                            ? styles.dockBtnActiveGreen
+                            : audioRoute === 'speaker'
+                            ? styles.dockBtnActiveBlue
+                            : styles.dockBtnDark,
                         ]}
                       >
-                        {speaker ? (
+                        {audioRoute === 'headphone' ? (
+                          <Headphones size={22} color="#10B981" />
+                        ) : audioRoute === 'speaker' ? (
                           <Volume2 size={22} color="#38BDF8" />
                         ) : (
                           <VolumeX size={22} color="#94A3B8" />
                         )}
                       </Pressable>
-                      <Text style={styles.dockLabel}>{speaker ? 'Speaker' : 'Ear'}</Text>
+                      <Text style={styles.dockLabel}>
+                        {audioRoute === 'headphone'
+                          ? 'Headphone'
+                          : audioRoute === 'speaker'
+                          ? 'Speaker'
+                          : 'Ear'}
+                      </Text>
                     </View>
 
                     {/* Hand Raise */}
@@ -1964,6 +1995,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#162C3D',
     borderWidth: 1,
     borderColor: '#0284C7',
+  },
+  dockBtnActiveGreen: {
+    backgroundColor: '#113328',
+    borderWidth: 1,
+    borderColor: '#10B981',
   },
   dockBtnActiveAmber: {
     backgroundColor: '#3E2512',

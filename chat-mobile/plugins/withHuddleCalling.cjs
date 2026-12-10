@@ -42,6 +42,7 @@ public final class HuddleCallService extends Service {
     handler.removeCallbacks(heartbeat);handler.post(heartbeat);
     return START_NOT_STICKY;
   }
+  @Override public void onTaskRemoved(Intent rootIntent){HuddleCallModule.desiredActive=false;HuddleCallModule.taskRemoved();handler.removeCallbacksAndMessages(null);if(wakeLock!=null && wakeLock.isHeld())wakeLock.release();try{stopForeground(true);}catch(RuntimeException ignored){}stopSelf();super.onTaskRemoved(rootIntent);}
   @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);if(wakeLock!=null && wakeLock.isHeld())wakeLock.release();try{stopForeground(true);}catch(RuntimeException ignored){}super.onDestroy();}
   @Override public IBinder onBind(Intent intent){return null;}
 }
@@ -69,6 +70,7 @@ public final class HuddleCallModule extends ReactContextBaseJavaModule {
   @ReactMethod public void removeListeners(double count){}
   @Override public void invalidate(){stop();super.invalidate();}
   static void pulse(){ReactApplicationContext react=context.get();if(react!=null && react.hasActiveReactInstance())react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit("taskchat:huddle-heartbeat",null);}
+  static void taskRemoved(){ReactApplicationContext react=context.get();if(react!=null && react.hasActiveReactInstance())react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit("taskchat:huddle-task-removed",null);}
 }
 `;
 const packageSource=`package com.taskchat.huddle;
@@ -114,7 +116,7 @@ function withHuddleCalling(config){
   config=withAndroidManifest(config,mod=>{
     const app=AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
     app.service=app.service || [];
-    if(!app.service.some(item=>item.$['android:name']==='com.taskchat.huddle.HuddleCallService'))app.service.push({$:{'android:name':'com.taskchat.huddle.HuddleCallService','android:exported':'false','android:stopWithTask':'false','android:foregroundServiceType':'microphone|mediaPlayback'}});
+    if(!app.service.some(item=>item.$['android:name']==='com.taskchat.huddle.HuddleCallService'))app.service.push({$:{'android:name':'com.taskchat.huddle.HuddleCallService','android:exported':'false','android:stopWithTask':'true','android:foregroundServiceType':'microphone|mediaPlayback'}});
     return mod;
   });
   config=withMainApplication(config,mod=>{mod.modResults.contents=registerPackage(mod.modResults.contents,mod.modResults.language);return mod;});

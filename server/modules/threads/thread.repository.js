@@ -1,5 +1,6 @@
 import Thread from './Thread.model.js';
 import { injectWorkspaceFilter, injectWorkspaceFilterRequired } from '../../middleware/workspaceContext.js';
+import { decryptMessageData, decryptMessages } from '../../services/encryption/messageEncryption.service.js';
 import mongoose from 'mongoose';
 
 /**
@@ -69,7 +70,11 @@ class ThreadRepository {
       }
       thread = await query.exec();
     }
-    
+
+    if (populate && thread?.rootMessageId && typeof thread.rootMessageId === 'object') {
+      decryptMessageData(thread.rootMessageId, workspaceId || thread.workspaceId);
+    }
+
     return thread;
   }
 
@@ -125,13 +130,21 @@ class ThreadRepository {
    */
   async getChannelThreads(channelId, { limit = 20, skip = 0, workspaceId } = {}) {
     const filter = injectWorkspaceFilterRequired({ channelId }, workspaceId, 'channel threads query');
-    return Thread.find(filter)
+    const threads = await Thread.find(filter)
       .sort({ lastReplyAt: -1, createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .populate('rootMessageId')
       .populate('lastReplyBy', 'name avatar')
       .lean();
+
+    for (const thread of threads) {
+      if (thread.rootMessageId && typeof thread.rootMessageId === 'object') {
+        decryptMessageData(thread.rootMessageId, workspaceId || thread.workspaceId);
+      }
+    }
+
+    return threads;
   }
 
   /**
@@ -219,6 +232,11 @@ class ThreadRepository {
     // Attach up to 3 latest replies per thread
     const Message = (await import('../messages/Message.model.js')).default;
     await Promise.all(threads.map(async (thread) => {
+      const threadWsId = workspaceId || thread.workspaceId;
+      if (thread.rootMessageId && typeof thread.rootMessageId === 'object') {
+        decryptMessageData(thread.rootMessageId, threadWsId);
+      }
+
       const threadId = thread._id;
       const replies = await Message.find(
         { threadId, isDeleted: { $ne: true }, ...(workspaceId && { workspaceId }) }
@@ -230,7 +248,7 @@ class ThreadRepository {
       .populate('activityMeta.targetUserId', 'name email avatar flowTaskUserId flowTaskProfileUpdatedAt')
         .populate({ path: 'fileReferences', populate: { path: 'fileId' } })
         .lean();
-      thread.latestReplies = replies.reverse();
+      thread.latestReplies = decryptMessages(replies.reverse(), threadWsId);
     }));
 
     return threads;

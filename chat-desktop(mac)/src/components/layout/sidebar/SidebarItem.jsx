@@ -33,6 +33,9 @@ const SidebarItem = memo(function SidebarItem({
   className = "",
   ariaSelected,
 }) {
+  const hasBadge = typeof badge === "number" ? badge > 0 : Boolean(badge);
+  const formattedBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
+
   return (
     <button
       type="button"
@@ -54,15 +57,21 @@ const SidebarItem = memo(function SidebarItem({
         {sublabel && <span className="sidebar-item-sublabel">{sublabel}</span>}
       </span>
 
-      {(meta || badge > 0 || indicator || onRemove) && (
+      {(meta || hasBadge || indicator || onRemove) && (
         <span className="sidebar-item-meta">
-          {meta}
-          {badge > 0 && (
-            <span className="badge badge-red sidebar-item-badge">
-              {badge > 99 ? "99+" : badge}
+          {meta && <span className="sidebar-item-meta-primary">{meta}</span>}
+          {(hasBadge || indicator) && (
+            <span className="sidebar-item-indicators">
+              {indicator && (
+                <span className="sidebar-item-indicator">{indicator}</span>
+              )}
+              {hasBadge && (
+                <span className="badge badge-red sidebar-item-badge">
+                  {formattedBadge}
+                </span>
+              )}
             </span>
           )}
-          {indicator}
           {onRemove && (
             <button
               onClick={(e) => {
@@ -77,10 +86,10 @@ const SidebarItem = memo(function SidebarItem({
                 color: "var(--sidebar-text-dim, var(--text-timestamp))",
                 cursor: "pointer",
                 padding: "2px",
-                marginLeft: "4px",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                flexShrink: 0,
                 opacity: 0.6,
               }}
               onMouseEnter={(e) => (e.currentTarget.style.opacity = 1)}

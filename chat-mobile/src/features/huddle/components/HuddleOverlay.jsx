@@ -18,6 +18,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import {
   ChevronDown,
@@ -82,6 +83,7 @@ import * as Clipboard from 'expo-clipboard';
 import Toast from 'react-native-toast-message';
 import ENV from '../../../config/environment';
 import HuddleReactions from './HuddleReactions';
+import ZoomableScreenShare from './ZoomableScreenShare';
 import KeyboardAwareContainer from '../../../components/common/KeyboardAwareContainer';
 import useKeyboardBottomInset from '../../../hooks/useKeyboardBottomInset';
 
@@ -883,6 +885,7 @@ export default function HuddleOverlay() {
           }
         }}
       >
+        <GestureHandlerRootView style={{ flex: 1 }}>
         <View
           style={[
             styles.container,
@@ -894,14 +897,27 @@ export default function HuddleOverlay() {
           {/* Fullscreen Shared Screen View */}
           {screenFullscreen && screen ? (
             <View style={styles.fullscreenScreenContainer}>
-              <Video stream={screen} zOrder={1} objectFit="contain" style={{ flex: 1 }} />
-              <Pressable
-                onPress={() => setScreenFullscreen(false)}
-                style={[styles.floatingExitFullscreen, { top: Math.max(insets.top, 16) + 12 }]}
+              <View style={[styles.fullscreenTopBar, { paddingTop: Math.max(insets.top, 12) }]}>
+                <View style={styles.screenShareBadgeInline}>
+                  <Text style={styles.screenShareBadgeText}>
+                    {audio.localScreenStream ? 'Your Screen' : 'Shared Screen'}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setScreenFullscreen(false)}
+                  style={styles.floatingExitFullscreenInline}
+                >
+                  <Minimize2 size={18} color="#FFFFFF" />
+                  <Text style={styles.floatingExitText}>Exit Fullscreen</Text>
+                </Pressable>
+              </View>
+              <ZoomableScreenShare
+                streamKey={`fullscreen-${screen.id || screen.toURL?.() || 'screen'}`}
+                toolbarStyle={{ paddingBottom: Math.max(insets.bottom, 10) }}
+                testIDPrefix="fullscreen-screen-zoom"
               >
-                <Minimize2 size={18} color="#FFFFFF" />
-                <Text style={styles.floatingExitText}>Exit Fullscreen</Text>
-              </Pressable>
+                <Video stream={screen} zOrder={1} objectFit="contain" style={{ flex: 1 }} />
+              </ZoomableScreenShare>
             </View>
           ) : (
             <>
@@ -1036,7 +1052,12 @@ export default function HuddleOverlay() {
                             },
                           ]}
                         >
-                          <Video stream={screen} zOrder={1} objectFit="contain" />
+                          <ZoomableScreenShare
+                            streamKey={`stage-${screen.id || screen.toURL?.() || 'screen'}`}
+                            testIDPrefix="stage-screen-zoom"
+                          >
+                            <Video stream={screen} zOrder={1} objectFit="contain" />
+                          </ZoomableScreenShare>
                           <View style={styles.screenShareBadge}>
                             <Text style={styles.screenShareBadgeText}>
                               {audio.localScreenStream ? 'Your Screen' : 'Shared Screen'}
@@ -1434,6 +1455,7 @@ export default function HuddleOverlay() {
             </>
           )}
         </View>
+        </GestureHandlerRootView>
       </Modal>
 
       {/* Incoming Call Popup Banner */}
@@ -1904,6 +1926,31 @@ const styles = StyleSheet.create({
   fullscreenScreenContainer: {
     flex: 1,
     backgroundColor: '#000000',
+  },
+  fullscreenTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    zIndex: 20,
+    elevation: 20,
+  },
+  screenShareBadgeInline: {
+    backgroundColor: 'rgba(30, 41, 59, 0.9)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  floatingExitFullscreenInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(30, 41, 59, 0.9)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
   },
   floatingExitFullscreen: {
     position: 'absolute',

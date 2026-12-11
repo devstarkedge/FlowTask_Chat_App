@@ -384,12 +384,13 @@ export const useEditMessage = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ messageId, channelId, content, htmlContent, fileReferences, attachments, clearAttachments }) => {
+    mutationFn: async ({ messageId, channelId, content, htmlContent, fileReferences, attachments, clearAttachments, mentions }) => {
       const payload = { content };
       if (htmlContent !== undefined) payload.htmlContent = htmlContent;
       if (fileReferences !== undefined) payload.fileReferences = fileReferences;
       if (attachments !== undefined) payload.attachments = attachments;
       if (clearAttachments) payload.clearAttachments = true;
+      if (mentions !== undefined) payload.mentions = mentions;
 
       const { data } = await api.put(`/messages/${messageId}`, payload);
       return { channelId, messageId, updated: data?.data?.message || data?.data };

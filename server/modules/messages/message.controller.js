@@ -158,7 +158,8 @@ export const editMessage = asyncHandler(async (req, res) => {
     req.workspaceId,
     req.body.htmlContent,
     req.body.fileReferences,
-    req.body.attachments
+    req.body.attachments,
+    req.body.mentions
   );
   res.json({ success: true, data: { message } });
 });

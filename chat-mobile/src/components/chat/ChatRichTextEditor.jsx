@@ -127,6 +127,7 @@ const ChatRichTextEditor = forwardRef(function ChatRichTextEditor(
       insertContent: (content) => sendCommand('insertContent', content),
       insertText: (text) => sendCommand('insertText', text),
       insertMention: (attrs) => sendCommand('insertMention', attrs),
+      dismissMention: () => sendCommand('dismissMention'),
       insertEmoji: (emoji) => sendCommand('insertText', emoji),
     }),
     [ready, sendCommand],

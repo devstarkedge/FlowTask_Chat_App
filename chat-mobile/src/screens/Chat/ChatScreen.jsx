@@ -1459,7 +1459,14 @@ const ChatScreen = ({ route, navigation }) => {
               members={channelMembers}
               onSend={async (content, options) => {
                 if (editingMessage) {
-                  await editMessage({ messageId: editingMessage._id, channelId, content, htmlContent: options?.htmlContent, fileReferences: options?.fileReferences });
+                  await editMessage({
+                    messageId: editingMessage._id,
+                    channelId,
+                    content,
+                    htmlContent: options?.htmlContent,
+                    fileReferences: options?.fileReferences,
+                    mentions: options?.mentions,
+                  });
                   setEditingMessage(null);
                 } else {
                   pendingAutoScroll.current = true;

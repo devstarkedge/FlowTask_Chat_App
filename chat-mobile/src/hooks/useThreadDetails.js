@@ -78,14 +78,22 @@ export const useThreadDetails = ({ rootMessageId, channelId, highlightedMessageI
     try {
       if (editingMessage) {
         if (editingMessage._id === rootMessageId) {
-          await editMessage({ messageId: rootMessageId, channelId, content, htmlContent: options?.htmlContent, fileReferences: options?.fileReferences });
+          await editMessage({
+            messageId: rootMessageId,
+            channelId,
+            content,
+            htmlContent: options?.htmlContent,
+            fileReferences: options?.fileReferences,
+            mentions: options?.mentions,
+          });
         } else {
           await editThreadReply({
             rootMessageId, 
             replyId: editingMessage._id, 
             content, 
             htmlContent: options?.htmlContent, 
-            fileReferences: options?.fileReferences
+            fileReferences: options?.fileReferences,
+            mentions: options?.mentions,
           });
         }
         setEditingMessage(null);

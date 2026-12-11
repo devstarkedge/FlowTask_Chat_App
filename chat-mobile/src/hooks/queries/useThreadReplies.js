@@ -134,10 +134,11 @@ export const useEditThreadReply = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ rootMessageId, replyId, content, htmlContent, fileReferences }) => {
+    mutationFn: async ({ rootMessageId, replyId, content, htmlContent, fileReferences, mentions }) => {
       const payload = { content };
       if (htmlContent) payload.htmlContent = htmlContent;
       if (fileReferences) payload.fileReferences = fileReferences;
+      if (mentions !== undefined) payload.mentions = mentions;
       const { data } = await api.put(`/messages/${replyId}`, payload);
       return { rootMessageId, replyId, updated: data?.data?.message || data?.data };
     },

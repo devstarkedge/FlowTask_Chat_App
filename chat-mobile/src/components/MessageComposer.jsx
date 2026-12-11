@@ -42,6 +42,11 @@ import ScheduleModal from "./ScheduleModal";
 import MentionDropdown from "./MentionDropdown";
 import FormattingToolbar from "./FormattingToolbar";
 import { dispatchRichTextCommand, mergeFormatState, resolveEditToolbarTransition } from "../utils/composerFormatting";
+import {
+  extractMentionsFromHtml,
+  hydrateEditingMentionsHtml,
+  normalizeComposerMentions,
+} from "../utils/composerMentions";
 import ChatRichTextEditor from "./chat/ChatRichTextEditor";
 import MediaPickerSheet from "./MediaPickerSheet";
 import GifPickerModal from "./GifPickerModal";
@@ -283,13 +288,15 @@ const MessageComposer = React.memo(function MessageComposer({
     setShowToolbar(editingMessage ? true : transition.showToolbar);
 
     if (editingMessage) {
-      const html =
+      const rawHtml =
         editingMessage.htmlContent ||
         (editingMessage.content ? markdownToHtml(editingMessage.content) : '');
+      const html = hydrateEditingMentionsHtml(rawHtml, editingMessage.mentions);
       latestContentRef.current = {
         html,
         text: editingMessage.content || stripHtml(html),
       };
+      setPendingMentions(normalizeComposerMentions(editingMessage.mentions));
       onChangeText(html);
       editorRef.current?.setContent(html, latestContentRef.current.text, { focus: 'start' });
       let existingFiles = [];
@@ -323,6 +330,7 @@ const MessageComposer = React.memo(function MessageComposer({
       const plain = draft.text || stripHtml(html);
       latestContentRef.current = { html, text: plain };
       lastSavedRef.current = (html || '').trim();
+      setPendingMentions(normalizeComposerMentions(draft.mentions || extractMentionsFromHtml(html)));
       onChangeText(html);
       editorRef.current?.setContent(html, plain);
       
@@ -338,9 +346,10 @@ const MessageComposer = React.memo(function MessageComposer({
       } else {
         setPendingFiles([]);
       }
-    } else if (!latestContentRef.current.text && pendingFilesRef.current.length === 0) {
+    } else if ((!latestContentRef.current.text && pendingFilesRef.current.length === 0) || transition.wasEditing) {
       latestContentRef.current = { html: '', text: '' };
       lastSavedRef.current = '';
+      setPendingMentions([]);
       onChangeText('');
       editorRef.current?.clear();
       setPendingFiles([]);
@@ -453,6 +462,11 @@ const MessageComposer = React.memo(function MessageComposer({
     }
   }, [channelId, saveDraftNow]);
 
+  const handleMentionClose = useCallback(() => {
+    setMentionVisible(false);
+    editorRef.current?.dismissMention?.();
+  }, []);
+
   const handleMentionSelect = useCallback(
     (member) => {
       const mentionId = member._id || member.id;
@@ -491,9 +505,17 @@ const MessageComposer = React.memo(function MessageComposer({
     }
     if (!plainContent && filesToSend.length === 0) return;
     const replyTo = replyingTo?._id ? buildReplyToSnapshot(replyingTo, members) : null;
+    const activeMentions = extractMentionsFromHtml(htmlContent, [
+      ...(editingMessage?.mentions || []),
+      ...pendingMentions,
+    ]);
     const baseOptions = {
       ...(replyTo ? { parentMessageId: replyingTo._id, replyTo } : {}),
-      mentions: pendingMentions.length > 0 ? pendingMentions : undefined,
+      ...(editingMessage
+        ? { mentions: activeMentions }
+        : activeMentions.length > 0
+          ? { mentions: activeMentions }
+          : {}),
     };
     sendLock.current = true;
     setIsSending(true);
@@ -513,6 +535,7 @@ const MessageComposer = React.memo(function MessageComposer({
         for (const file of filesToSend) files.push(await prepareMediaFile(file, channelId));
         await onSend(plainContent, { ...baseOptions, htmlContent: htmlContent || undefined,
           fileReferences: files.map(file => String(file._id || file.id)) });
+        setPendingMentions([]);
         onCancelEdit?.();
       } else {
         // Transfer the submitted text too, before awaiting the network. Keep
@@ -979,7 +1002,7 @@ const MessageComposer = React.memo(function MessageComposer({
         members={members}
         query={mentionQuery}
         onSelect={handleMentionSelect}
-        onClose={() => setMentionVisible(false)}
+        onClose={handleMentionClose}
         colors={colors}
       />
 

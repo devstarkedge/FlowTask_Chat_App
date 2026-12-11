@@ -110,43 +110,7 @@ class MessageService {
     }
 
     // Process structured mentions or fallback to extracting from HTML
-    let processedMentions = [];
-    if (mentions && Array.isArray(mentions) && mentions.length > 0) {
-      processedMentions = mentions.map(m => {
-        const rawTargetId = m.userId ?? m.targetId ?? m.id;
-        const targetId = rawTargetId?._id?.toString?.() || rawTargetId?.toString?.() || rawTargetId;
-        const type = (m.type || MENTION_TYPES.USER).toString().toLowerCase();
-        const name = m.username || m.name || m.label || 'Unknown';
-        const isChannel = targetId === 'channel' || targetId === 'here' || targetId === 'everyone'
-          || name.toLowerCase() === 'channel' || type === MENTION_TYPES.CHANNEL;
-        return {
-          targetId: isChannel ? targetId : targetId,
-          name: isChannel ? (name.toLowerCase() === 'here' ? 'here' : name.toLowerCase() === 'everyone' ? 'everyone' : 'channel') : name,
-          type: isChannel ? MENTION_TYPES.CHANNEL : type,
-        };
-      });
-    } else {
-      // Fallback for older clients
-      const extracted = extractMentions(sanitizedContent);
-      processedMentions = extracted.map(m => {
-        const isChannel = m.id === 'channel' || m.targetId === 'channel' || m.name === 'channel' || m.type === 'channel';
-        return {
-          targetId: isChannel ? 'channel' : (m.id || m.targetId),
-          name: isChannel ? 'channel' : m.name,
-          type: isChannel ? MENTION_TYPES.CHANNEL : (m.type || MENTION_TYPES.USER),
-        };
-      });
-    }
-
-    // Check for @channel in content if not already in processedMentions
-    const combinedContent = `${sanitizedContent || ''} ${sanitizedHtml || ''}`;
-    if (/\b@channel\b/i.test(combinedContent) && !processedMentions.some(m => m.targetId === 'channel' || m.name === 'channel')) {
-      processedMentions.push({
-        targetId: 'channel',
-        name: 'channel',
-        type: MENTION_TYPES.CHANNEL,
-      });
-    }
+    const processedMentions = this._buildProcessedMentions(mentions, sanitizedContent, sanitizedHtml);
 
     // Fetch sender data for snapshot denormalization
     const sender = preloadedSender || await userRepository.findById(authorId);
@@ -692,9 +656,52 @@ class MessageService {
   // ──────────────────── Edit / Delete ───────────────────────────────────────
 
   /**
+   * Normalize structured mentions or extract from sanitized HTML/content.
+   * @private
+   */
+  _buildProcessedMentions(mentions, sanitizedContent, sanitizedHtml) {
+    let processedMentions = [];
+    if (mentions && Array.isArray(mentions) && mentions.length > 0) {
+      processedMentions = mentions.map(m => {
+        const rawTargetId = m.userId ?? m.targetId ?? m.id;
+        const targetId = rawTargetId?._id?.toString?.() || rawTargetId?.toString?.() || rawTargetId;
+        const type = (m.type || MENTION_TYPES.USER).toString().toLowerCase();
+        const name = m.username || m.name || m.label || 'Unknown';
+        const isChannel = targetId === 'channel' || targetId === 'here' || targetId === 'everyone'
+          || name.toLowerCase() === 'channel' || type === MENTION_TYPES.CHANNEL;
+        return {
+          targetId,
+          name: isChannel ? (name.toLowerCase() === 'here' ? 'here' : name.toLowerCase() === 'everyone' ? 'everyone' : 'channel') : name,
+          type: isChannel ? MENTION_TYPES.CHANNEL : type,
+        };
+      });
+    } else if (mentions === undefined) {
+      const extracted = extractMentions(sanitizedHtml || sanitizedContent);
+      processedMentions = extracted.map(m => {
+        const isChannel = m.id === 'channel' || m.targetId === 'channel' || m.name === 'channel' || m.type === 'channel';
+        return {
+          targetId: isChannel ? 'channel' : (m.id || m.targetId),
+          name: isChannel ? 'channel' : m.name,
+          type: isChannel ? MENTION_TYPES.CHANNEL : (m.type || MENTION_TYPES.USER),
+        };
+      });
+    }
+
+    const combinedContent = `${sanitizedContent || ''} ${sanitizedHtml || ''}`;
+    if (/\b@channel\b/i.test(combinedContent) && !processedMentions.some(m => m.targetId === 'channel' || m.name === 'channel')) {
+      processedMentions.push({
+        targetId: 'channel',
+        name: 'channel',
+        type: MENTION_TYPES.CHANNEL,
+      });
+    }
+    return processedMentions;
+  }
+
+  /**
    * Edit a message. Only the author can edit. Stores edit history.
    */
-  async editMessage(messageId, userId, newContent, workspaceId, htmlContent, fileReferences, attachments) {
+  async editMessage(messageId, userId, newContent, workspaceId, htmlContent, fileReferences, attachments, mentions) {
     const message = await messageRepository.findById(messageId, { workspaceId });
     if (!message) throw new NotFoundError('Message not found');
     this._assertWorkspaceMatch(message.workspaceId, workspaceId, 'Message');
@@ -767,6 +774,17 @@ class MessageService {
         },
       },
     };
+    let newlyAddedMentions = [];
+    if (mentions !== undefined) {
+      const processedMentions = this._buildProcessedMentions(mentions, sanitizedContent, sanitizedHtml);
+      editData.mentions = processedMentions;
+      const previousKeys = new Set(
+        (message.mentions || []).map(m => `${(m.type || MENTION_TYPES.USER).toLowerCase()}:${m.targetId?.toString?.() || m.targetId}`)
+      );
+      newlyAddedMentions = processedMentions.filter(
+        m => !previousKeys.has(`${(m.type || MENTION_TYPES.USER).toLowerCase()}:${m.targetId?.toString?.() || m.targetId}`)
+      );
+    }
     if (attachments !== undefined) editData.attachments = attachments;
     else if (fileReferences !== undefined) editData.attachments = [];
     const updatedMessage = await messageRepository.update(messageId, editData, workspaceId);
@@ -783,6 +801,12 @@ class MessageService {
     emitToChannel(message.channelId.toString(), SOCKET_EVENTS.MESSAGE_UPDATE, {
       message: socketPayload,
     }, wsId);
+
+    if (newlyAddedMentions.length > 0 && channel) {
+      this._notifyMentions(newlyAddedMentions, populated, channel).catch((err) => {
+        logger.error('Failed to notify newly added mentions on edit', { messageId, error: err.message });
+      });
+    }
 
     return populated;
   }

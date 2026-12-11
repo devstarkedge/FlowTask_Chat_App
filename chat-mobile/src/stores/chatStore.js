@@ -225,10 +225,11 @@ export const useChatStore = create(
   },
 
   // ─── Edit / Delete Message ──────────────────────────────────────────────────
-  editMessage: async (messageId, channelId, content, htmlContent, fileReferences) => {
+  editMessage: async (messageId, channelId, content, htmlContent, fileReferences, mentions) => {
     try {
       const payload = { content };
       if (htmlContent) payload.htmlContent = htmlContent;
+      if (mentions !== undefined) payload.mentions = mentions;
       if (fileReferences) {
         payload.fileReferences = fileReferences
           .map((id) => {

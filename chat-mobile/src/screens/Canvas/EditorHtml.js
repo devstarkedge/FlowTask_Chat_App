@@ -383,6 +383,9 @@ img.ProseMirror-separator {
 
     var editor = null;
     var insertMentionCommand = null;
+    var suppressMentionTrigger = false;
+    var dismissedMentionFrom = null;
+    var activeMentionFrom = null;
 
     function sendToRN(type, payload) {
       var msg = Object.assign({ type: type }, payload || {});
@@ -505,28 +508,124 @@ img.ProseMirror-separator {
           VideoNode,
           AudioNode,
           TemplateVariableNode,
-          Mention.configure({
+          Mention.extend({
+            addAttributes: function() {
+              return {
+                id: {
+                  default: null,
+                  parseHTML: function(el) {
+                    return el.getAttribute('data-mention-id') || el.getAttribute('data-id') || el.getAttribute('data-user-id');
+                  },
+                  renderHTML: function(attrs) {
+                    return attrs.id ? { 'data-mention-id': attrs.id, 'data-id': attrs.id } : {};
+                  }
+                },
+                label: {
+                  default: null,
+                  parseHTML: function(el) {
+                    var attr = el.getAttribute('data-label') || el.getAttribute('data-mention-label');
+                    if (attr && attr !== 'null' && attr !== 'undefined') return attr;
+                    var raw = (el.textContent || '').trim().replace(/^[@#]/, '').trim();
+                    return raw || null;
+                  },
+                  renderHTML: function(attrs) {
+                    return attrs.label ? { 'data-label': attrs.label } : {};
+                  }
+                },
+                type: {
+                  default: 'user',
+                  parseHTML: function(el) {
+                    return el.getAttribute('data-mention-type') || 'user';
+                  },
+                  renderHTML: function(attrs) {
+                    return { 'data-mention-type': attrs.type || 'user' };
+                  }
+                }
+              };
+            },
+            parseHTML: function() {
+              return [
+                { tag: 'span[data-mention-id]' },
+                { tag: 'span[data-type="mention"]' },
+                { tag: 'span.mention-tag' },
+                { tag: 'span.mention' }
+              ];
+            },
+            renderHTML: function(ref) {
+              var node = ref.node;
+              var HTMLAttributes = ref.HTMLAttributes;
+              var label = node.attrs.label || node.attrs.id || '';
+              return [
+                'span',
+                mergeAttributes({ 'data-type': 'mention', contenteditable: 'false' }, this.options.HTMLAttributes, HTMLAttributes),
+                '@' + label
+              ];
+            }
+          }).configure({
             HTMLAttributes: { class: 'mention-tag' },
+            deleteTriggerWithBackspace: true,
             suggestion: {
               char: '@',
               startOfLine: false,
+              allow: function(ref) {
+                var ed = ref.editor;
+                var state = ref.state;
+                var range = ref.range;
+                var isActive = ref.isActive;
+                var $from = state.doc.resolve(range.from);
+                var mentionType = state.schema.nodes.mention;
+                if (mentionType && !$from.parent.type.contentMatch.matchType(mentionType)) {
+                  return false;
+                }
+                if (suppressMentionTrigger) {
+                  return false;
+                }
+                if (dismissedMentionFrom !== null) {
+                  if (range.from === dismissedMentionFrom) {
+                    return false;
+                  }
+                  dismissedMentionFrom = null;
+                }
+                if (!isActive) {
+                  var prevDoc = ed && ed.state ? ed.state.doc : null;
+                  if (!prevDoc) return false;
+                  if (prevDoc.eq(state.doc)) {
+                    return false;
+                  }
+                  if (state.doc.content.size < prevDoc.content.size) {
+                    return false;
+                  }
+                  var prevAt = prevDoc.content.size > range.from
+                    ? prevDoc.textBetween(Math.max(0, range.from), Math.min(prevDoc.content.size, range.from + 1), '', '')
+                    : '';
+                  if (prevAt === '@') {
+                    return false;
+                  }
+                }
+                return true;
+              },
               command: function(ref) {
                 var editorRef = ref.editor; var range = ref.range; var props = ref.props;
+                dismissedMentionFrom = null;
+                activeMentionFrom = null;
                 editorRef.chain().focus().insertContentAt(range, [{ type: 'mention', attrs: props }]).insertContent(' ').run();
               },
               render: function() {
                 return {
                   onStart: function(props) {
                     insertMentionCommand = props.command;
+                    activeMentionFrom = props.range ? props.range.from : null;
                     sendToRN('mentionQuery', { query: props.query });
                   },
                   onUpdate: function(props) {
                     insertMentionCommand = props.command;
+                    activeMentionFrom = props.range ? props.range.from : null;
                     sendToRN('mentionQuery', { query: props.query });
                   },
                   onKeyDown: function() { return false; },
                   onExit: function() {
                     insertMentionCommand = null;
+                    activeMentionFrom = null;
                     sendToRN('mentionClose');
                   },
                 };
@@ -535,6 +634,24 @@ img.ProseMirror-separator {
           }),
         ],
         content: '',
+        onTransaction: function(ref) {
+          var st = ref.editor.state;
+          if (dismissedMentionFrom !== null) {
+            var docSize = st.doc.content.size;
+            var charAt = dismissedMentionFrom < docSize
+              ? st.doc.textBetween(dismissedMentionFrom, Math.min(docSize, dismissedMentionFrom + 1), ' ', ' ')
+              : '';
+            var selFrom = st.selection.from;
+            if (charAt !== '@' || selFrom <= dismissedMentionFrom) {
+              dismissedMentionFrom = null;
+            } else {
+              var slice = st.doc.textBetween(dismissedMentionFrom, selFrom, ' ', ' ');
+              if (/\\s/.test(slice)) {
+                dismissedMentionFrom = null;
+              }
+            }
+          }
+        },
         onUpdate: function(ref) {
           var e = ref.editor;
           sendToRN('update', { html: e.getHTML(), json: e.getJSON(), text: e.getText() });
@@ -598,9 +715,12 @@ img.ProseMirror-separator {
       sendToRN('log', { message: 'WebView received command: ' + command });
       switch(command) {
         case 'setContent':
+          suppressMentionTrigger = true;
           try {
             var contentVal = (typeof value === 'object' && value !== null) ? value.html : value;
             var initialFocus = (typeof value === 'object' && value !== null) ? value.focus : null;
+            dismissedMentionFrom = null;
+            activeMentionFrom = null;
             editor.commands.setContent(contentVal || '');
             if (window.CHAT_COMPOSER) {
               window.IS_INITIALIZING_CONTENT = true;
@@ -621,6 +741,8 @@ img.ProseMirror-separator {
             sendToRN('setContentAck', { success: true, docLength: editor.getText().length });
           } catch(err) {
             sendToRN('error', { message: 'setContent failed: ' + err.message, stack: err.stack });
+          } finally {
+            suppressMentionTrigger = false;
           }
           break;
         case 'setEditable':   editor.setEditable(!!value); break;
@@ -654,16 +776,33 @@ img.ProseMirror-separator {
         case 'redo':                editor.chain().focus().redo().run(); break;
         case 'insertImage':         editor.chain().focus().setImage({ src: value }).run(); break;
         case 'insertMention':
+          dismissedMentionFrom = null;
+          activeMentionFrom = null;
           if (insertMentionCommand && value) {
             insertMentionCommand(value);
             insertMentionCommand = null;
           } else if (value) {
             // Direct insert when suggestion isn't active (toolbar / dropdown)
-            editor.chain().focus().insertContent([
-              { type: 'mention', attrs: { id: value.id, label: value.label || value.username || '' } },
-              { type: 'text', text: ' ' }
-            ]).run();
+            suppressMentionTrigger = true;
+            try {
+              editor.chain().focus().insertContent([
+                { type: 'mention', attrs: { id: value.id, label: value.label || value.username || '', type: value.type || 'user' } },
+                { type: 'text', text: ' ' }
+              ]).run();
+            } finally {
+              suppressMentionTrigger = false;
+            }
           }
+          break;
+        case 'dismissMention':
+          if (activeMentionFrom !== null) {
+            dismissedMentionFrom = activeMentionFrom;
+          }
+          insertMentionCommand = null;
+          activeMentionFrom = null;
+          try {
+            editor.view.dispatch(editor.state.tr.setMeta('dismissMention', true));
+          } catch(err) {}
           break;
         case 'focus':
           var pos = value || 'end';
@@ -682,12 +821,28 @@ img.ProseMirror-separator {
           editor.commands.blur();
           break;
         case 'clear':
-          editor.commands.clearContent(true);
+          suppressMentionTrigger = true;
+          try {
+            dismissedMentionFrom = null;
+            activeMentionFrom = null;
+            insertMentionCommand = null;
+            editor.commands.clearContent(true);
+          } finally {
+            suppressMentionTrigger = false;
+          }
           break;
         case 'insertContent':
-          editor.chain().focus().insertContent(value || '').run();
+          suppressMentionTrigger = true;
+          try {
+            editor.chain().focus().insertContent(value || '').run();
+          } finally {
+            suppressMentionTrigger = false;
+          }
           break;
         case 'insertText':
+          if (value === '@') {
+            dismissedMentionFrom = null;
+          }
           editor.chain().focus().insertContent(value || '').run();
           break;
         case 'setLink':

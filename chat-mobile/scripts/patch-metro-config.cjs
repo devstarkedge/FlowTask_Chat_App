@@ -50,22 +50,64 @@ if (!fs.existsSync(target)) {
   }
 }
 
-// Patch instantiateMetro to use graceful-fs on Windows to avoid EMFILE (too many open files)
+// Patch instantiateMetro and Expo CLI entrypoints to use graceful-fs on Windows to avoid EMFILE (too many open files)
 const metroTargets = [
   path.join(__dirname, '..', 'node_modules', 'expo', 'node_modules', '@expo', 'cli', 'build', 'src', 'start', 'server', 'metro', 'instantiateMetro.js'),
-  path.join(__dirname, '..', 'node_modules', '@expo', 'cli', 'build', 'src', 'start', 'server', 'metro', 'instantiateMetro.js')
+  path.join(__dirname, '..', 'node_modules', '@expo', 'cli', 'build', 'src', 'start', 'server', 'metro', 'instantiateMetro.js'),
+  path.join(__dirname, '..', 'node_modules', 'expo', 'node_modules', '@expo', 'cli', 'build', 'bin', 'cli.js'),
+  path.join(__dirname, '..', 'node_modules', '@expo', 'cli', 'build', 'bin', 'cli.js'),
 ];
 
 for (const mTarget of metroTargets) {
   if (fs.existsSync(mTarget)) {
     let mSrc = fs.readFileSync(mTarget, 'utf8');
     if (!mSrc.includes('graceful-fs')) {
-      mSrc = mSrc.replace(
-        '"use strict";',
-        '"use strict";\ntry { require("graceful-fs").gracefulify(require("fs")); } catch (e) {}'
-      );
+      if (mSrc.includes('"use strict";')) {
+        mSrc = mSrc.replace(
+          '"use strict";',
+          '"use strict";\ntry { require("graceful-fs").gracefulify(require("fs")); } catch (e) {}'
+        );
+      } else {
+        mSrc = mSrc.replace(
+          /^(#![^\n]*\n)?/,
+          '$1try { require("graceful-fs").gracefulify(require("fs")); } catch (e) {}\n'
+        );
+      }
       fs.writeFileSync(mTarget, mSrc, 'utf8');
       console.log(`[postinstall] Injected graceful-fs into ${path.basename(mTarget)}.`);
+    }
+  }
+}
+
+// Patch metro-file-map FallbackWatcher on Windows to skip fs.watch on node_modules
+// directories (avoiding ~9,500+ open directory handles that exhaust Windows FD limits / EMFILE).
+const fallbackWatcherTargets = [
+  path.join(__dirname, '..', 'node_modules', 'metro-file-map', 'src', 'watchers', 'FallbackWatcher.js'),
+  path.join(__dirname, '..', 'node_modules', '@expo', 'metro', 'node_modules', 'metro-file-map', 'src', 'watchers', 'FallbackWatcher.js'),
+];
+
+for (const fwTarget of fallbackWatcherTargets) {
+  if (fs.existsSync(fwTarget)) {
+    let fwSrc = fs.readFileSync(fwTarget, 'utf8');
+    if (!fwSrc.includes('EMFILE_SKIP_NODE_MODULES')) {
+      const watchdirMarker = '  #watchdir = (dir) => {\n    if (this.#watched[dir]) {\n      return false;\n    }';
+      const watchdirReplacement =
+        '  #watchdir = (dir) => {\n' +
+        '    if (this.#watched[dir]) {\n' +
+        '      return false;\n' +
+        '    }\n' +
+        '    // EMFILE_SKIP_NODE_MODULES: avoid opening thousands of fs.watch handles on node_modules on Windows\n' +
+        '    if (platform === "win32" && /(?:^|[\\\\/])node_modules(?:[\\\\/]|$)/.test(dir)) {\n' +
+        '      if (this.root !== dir) {\n' +
+        '        this.#register(dir, "d");\n' +
+        '      }\n' +
+        '      return false;\n' +
+        '    }';
+      if (fwSrc.includes(watchdirMarker)) {
+        fwSrc = fwSrc.replace(watchdirMarker, watchdirReplacement);
+        fs.writeFileSync(fwTarget, fwSrc, 'utf8');
+        console.log(`[postinstall] Patched FallbackWatcher to skip node_modules watches (${fwTarget}).`);
+      }
     }
   }
 }

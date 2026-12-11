@@ -110,6 +110,16 @@ export const editMessageSchema = z.object({
   content: z.string().optional().default(""),
   htmlContent: z.string().optional().default(""),
   fileReferences: z.array(objectId).max(10).optional(),
+  mentions: z
+    .array(
+      z.object({
+        userId: z.string().min(1),
+        username: z.string().optional(),
+        type: z.enum(["user", "channel"]).optional().default("user"),
+      }),
+    )
+    .max(50)
+    .optional(),
   attachments: z.array(z.object({
     fileName: z.string().min(1).max(255),
     originalName: z.string().max(255).optional().nullable(),

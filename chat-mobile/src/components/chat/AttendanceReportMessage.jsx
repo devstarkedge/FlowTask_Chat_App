@@ -33,7 +33,7 @@ export default function AttendanceReportMessage({ message, colors }) {
         </View>
         <Text style={{ color: colors.textSecondary, fontSize: 11, marginTop: 2 }}>{report.date}</Text>
       </View>
-      {!!report.time && <Text style={[text, styles.bold]}>{report.time}</Text>}
+      {!!report.time && <Text style={[text, styles.bold, styles.time]}>{report.time}</Text>}
     </View>
     {normalDetails.map((detail, index) => <View key={index} style={styles.row}>
       {!!detail.label && <Text style={{ color: colors.textSecondary, fontSize: 12, width: 80 }}>{detail.label}</Text>}
@@ -54,6 +54,7 @@ const styles = StyleSheet.create({
   person: { flex: 1, minWidth: 0 },
   nameRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   bold: { fontWeight: '600' },
+  time: { flexShrink: 0, textAlign: 'right' },
   row: { flexDirection: 'row', gap: 8, marginTop: 4 },
   totalsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, borderTopWidth: 1, paddingTop: 6, marginTop: 6 },
 });

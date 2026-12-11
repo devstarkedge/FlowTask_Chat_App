@@ -81,10 +81,12 @@ const ChatMessageItem = memo(({
   }
 
   if (item.reportingMeta) {
-    const showDateSep = !prevItem || !isSameDay(item.createdAt, prevItem.createdAt);
+    const itemTime = item.reportingMeta?.occurredAt || item.createdAt;
+    const prevTime = prevItem?.reportingMeta?.occurredAt || prevItem?.createdAt;
+    const showDateSep = !prevItem || !isSameDay(itemTime, prevTime);
     return (
       <RNView>
-        {showDateSep && renderDateSeparator(item.createdAt)}
+        {showDateSep && renderDateSeparator(itemTime)}
         <AttendanceReportMessage message={item} colors={colors}/>
       </RNView>
     );

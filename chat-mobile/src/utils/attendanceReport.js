@@ -11,6 +11,22 @@ const titles = {
 const compact = value => value
   .replace(/\b0*(\d+)h 0*(\d+)m\b/g, (_, h, m) => Number(h) ? h + 'h' + (Number(m) ? ' ' + Number(m) + 'm' : '') : Number(m) + 'm')
 
+function formatFallbackTime(occurredAt, timezone) {
+  if (!occurredAt) return ''
+  const date = new Date(occurredAt)
+  if (Number.isNaN(date.getTime())) return ''
+  let zone = timezone
+  if (zone) {
+    try { new Intl.DateTimeFormat('en', { timeZone: zone }) } catch { zone = undefined }
+  }
+  return new Intl.DateTimeFormat('en-IN', {
+    ...(zone ? { timeZone: zone } : {}),
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date)
+}
+
 // Older persisted reports used verbose sections. Present those with the same
 // compact layout as new reports without rewriting historical messages.
 export function reportPresentation(message) {
@@ -69,12 +85,14 @@ export function reportPresentation(message) {
   const rawDate = field('Workday') || message.reportingMeta?.workDateKey
   // This is a calendar date, so avoid converting it through the viewer's zone.
   const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || '') ? new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(rawDate + 'T00:00:00Z')) : rawDate
+  const parsedTime = compact((field('Time') || '').replace(/\s*\([^)]*\)$/, ''))
+  const time = parsedTime || formatFallbackTime(message.reportingMeta?.occurredAt, message.reportingMeta?.timezone)
   return {
     title: auto ? lines[0] : titles[message.reportingMeta?.eventType] || lines[0] || 'Attendance',
     employee: field('Employee') || message.reportingMeta?.employeeName || 'Team member',
     date,
-    time: compact((field('Time') || '').replace(/\s*\([^)]*\)$/, '')),
-    stamp: [date, compact((field('Time') || '').replace(/\s*\([^)]*\)$/, ''))].filter(Boolean).join(' · '),
+    time,
+    stamp: [date, time].filter(Boolean).join(' · '),
     details,
   }
 }

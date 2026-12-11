@@ -230,9 +230,12 @@ export async function handleReportingEvent(payload, workspaceId, { restoringHist
     // before archiving. Archived channels get no new posts or live updates.
     if (archived) continue;
     if (!message) {
+      const occurredAtDate = payload.occurredAt ? new Date(payload.occurredAt) : null;
+      const validOccurredAt = occurredAtDate && Number.isFinite(occurredAtDate.getTime()) ? occurredAtDate : null;
       try { message = await messageRepository.create({ ...filter, ...formatReportingMessage(payload, department),
+        ...(validOccurredAt ? { createdAt: validOccurredAt } : {}),
         authorId: bot._id, senderSnapshot: { name: 'FlowTask', avatar: bot.avatar }, contentType: 'system',
-        reportingDigest: digest, reportingDigestVersion: 2, reportingRevision: revision, reportingMeta: { eventType: payload.eventType, occurredAt: payload.occurredAt,
+        reportingDigest: digest, reportingDigestVersion: 2, reportingRevision: revision, reportingMeta: { eventType: payload.eventType, occurredAt: payload.occurredAt, timezone: payload.timezone || null,
           workDateKey: payload.workDateKey, employeeName: payload.employee.name, employeeId: user._id, flowTaskUserId: payload.employee.flowTaskUserId, attendanceSessionId: payload.attendanceSessionId, historySchemaVersion: payload.presentationVersion === 2 ? 2 : 1 }, visibleTo: [] }); created = true; }
       catch (error) { if (error.code !== 11000) throw error; message = await Message.findOne(filter).select('_id reportingDigest reportingRevision reportingMeta reportingDigestVersion').lean(); if (!message) throw error; await updateMessage(message); }
     }

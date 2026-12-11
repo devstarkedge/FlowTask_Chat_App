@@ -19,7 +19,7 @@ export const createMessagesSlice = (set, get) => ({
       const existing = state.messagesByChannel[channelId] || [];
       if (existing.some(m => m._id === message._id)) return state;
       const updated = [...existing, message].sort(
-        (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+        (a, b) => new Date(a.reportingMeta?.occurredAt || a.createdAt) - new Date(b.reportingMeta?.occurredAt || b.createdAt)
       );
       return {
         messagesByChannel: {

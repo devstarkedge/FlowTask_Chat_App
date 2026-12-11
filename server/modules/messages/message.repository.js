@@ -236,6 +236,25 @@ class MessageRepository {
     }
   }
 
+  // Order delayed attendance reporting cards by their original event timestamp
+  // (reportingMeta.occurredAt) rather than delayed server insertion order.
+  if (messages.some((m) => m.reportingMeta?.occurredAt)) {
+    messages.sort((a, b) => {
+      const aHasReport = Boolean(a.reportingMeta?.occurredAt);
+      const bHasReport = Boolean(b.reportingMeta?.occurredAt);
+      if (aHasReport || bHasReport) {
+        const aTime = new Date(a.reportingMeta?.occurredAt || a.createdAt).getTime();
+        const bTime = new Date(b.reportingMeta?.occurredAt || b.createdAt).getTime();
+        if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+          return aTime - bTime;
+        }
+      }
+      const aId = a._id.toString();
+      const bId = b._id.toString();
+      return aId < bId ? -1 : aId > bId ? 1 : 0;
+    });
+  }
+
   // Enrich root messages that have replies with thread participant data
   // so the ThreadPreview in the UI can show replier avatars without extra requests.
   const rootIds = messages.filter((m) => m.replyCount > 0).map((m) => m._id);

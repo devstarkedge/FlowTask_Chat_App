@@ -251,7 +251,7 @@ const messageSchema = new Schema({
   reportingDigest: String,
   reportingDigestVersion: { type: Number, default: 1 },
   reportingRevision: { type: Number, default: 1 },
-  reportingMeta: { type: new Schema({ eventType: String, occurredAt: Date, workDateKey: String, employeeName: String, employeeId: Schema.Types.ObjectId, flowTaskUserId: String, attendanceSessionId: String, historySchemaVersion: Number, leaveRequestId: String, leaveRetracted: Boolean }, { _id: false }), default: null },
+  reportingMeta: { type: new Schema({ eventType: String, occurredAt: Date, timezone: String, workDateKey: String, employeeName: String, employeeId: Schema.Types.ObjectId, flowTaskUserId: String, attendanceSessionId: String, historySchemaVersion: Number, leaveRequestId: String, leaveRetracted: Boolean }, { _id: false }), default: null },
   // Structured metadata for activity/system messages (UI rendering context)
   activityMeta: {
     type: activityMetaSchema,

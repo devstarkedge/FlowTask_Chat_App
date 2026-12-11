@@ -87,6 +87,17 @@ function getChannelsToEvict() {
 
 
 
+function getMessageEventTime(message) {
+  if (!message) return 0;
+  const raw = message.reportingMeta?.occurredAt || message.createdAt;
+  const ms = raw ? new Date(raw).getTime() : 0;
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function compareMessagesChronologically(a, b) {
+  return getMessageEventTime(a) - getMessageEventTime(b);
+}
+
 function mergeChronologicalMessages(existing = [], incoming = []) {
   const map = new Map();
 
@@ -98,9 +109,7 @@ function mergeChronologicalMessages(existing = [], incoming = []) {
     if (message?._id) map.set(message._id, message);
   }
 
-  return Array.from(map.values()).sort(
-    (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
-  );
+  return Array.from(map.values()).sort(compareMessagesChronologically);
 }
 
 /** Build id list + byId map for thread reply normalized indexes. */
@@ -478,9 +487,7 @@ export const useChatStore = create((set, get) => ({
           return existing?._virtuosoKey
             ? { ...message, _virtuosoKey: existing._virtuosoKey }
             : message;
-        }).sort(
-          (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
-        );
+        }).sort(compareMessagesChronologically);
 
         let merged;
         if (options.cursor) {
@@ -512,7 +519,7 @@ export const useChatStore = create((set, get) => ({
         }
 
         // Final safety check: enforce strict chronological order
-        merged.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+        merged.sort(compareMessagesChronologically);
 
         const newMessagesByChannel = {
           ...state.messagesByChannel,
@@ -706,7 +713,15 @@ export const useChatStore = create((set, get) => ({
       // Socket.IO preserves event order and optimistic sends are queued before
       // reaching the server. Append instead of re-sorting so clock skew or
       // equal timestamps cannot move a rapid message ahead of an earlier one.
-      const merged = [...existing, normalized];
+      // Attendance reporting messages carry their original event timestamp
+      // (reportingMeta.occurredAt) and may arrive delayed/out-of-order.
+      const hasReportingOrder = Boolean(
+        normalized.reportingMeta?.occurredAt ||
+        existing.some((m) => m.reportingMeta?.occurredAt)
+      );
+      const merged = hasReportingOrder
+        ? [...existing, normalized].sort(compareMessagesChronologically)
+        : [...existing, normalized];
 
       const scrollRequestSequence = options.scrollToLatest
         ? (state.scrollToLatestRequestSequence || 0) + 1
@@ -740,7 +755,9 @@ export const useChatStore = create((set, get) => ({
           };
           nextState.channelMessageIds = {
             ...state.channelMessageIds,
-            [channelId]: [...channelIds, normalized._id],
+            [channelId]: hasReportingOrder
+              ? merged.map((m) => m._id).filter(Boolean)
+              : [...channelIds, normalized._id],
           };
         }
       }
@@ -767,9 +784,7 @@ export const useChatStore = create((set, get) => ({
         });
       }
 
-      const merged = Array.from(map.values()).sort(
-        (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
-      );
+      const merged = Array.from(map.values()).sort(compareMessagesChronologically);
 
       return {
         messagesByChannel: {
@@ -920,9 +935,7 @@ export const useChatStore = create((set, get) => ({
 
       let nextChannelMessages;
       if (index === -1) {
-        nextChannelMessages = [...existing, normalized].sort(
-          (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
-        );
+        nextChannelMessages = [...existing, normalized].sort(compareMessagesChronologically);
       } else {
         nextChannelMessages = existing.map((m) =>
           m._id === normalized._id ? { ...m, ...normalized } : m,
@@ -946,7 +959,9 @@ export const useChatStore = create((set, get) => ({
         if (!channelIds.includes(normalized._id)) {
           nextState.channelMessageIds = {
             ...state.channelMessageIds,
-            [channelId]: [...channelIds, normalized._id],
+            [channelId]: hasReportingOrder
+              ? merged.map((m) => m._id).filter(Boolean)
+              : [...channelIds, normalized._id],
           };
         }
       }
@@ -1188,7 +1203,7 @@ export const useChatStore = create((set, get) => ({
           );
           merged = [...items, ...pendingOnly];
         }
-        merged.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+        merged.sort(compareMessagesChronologically);
 
         const { ids, byId } = buildThreadReplyIndex(merged);
         const nextRepliesById = { ...state.threadRepliesById };

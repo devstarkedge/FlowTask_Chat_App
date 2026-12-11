@@ -8,6 +8,15 @@ const isLocal = message => !isServerId(idOf(message._id)) &&
 export function compareMessageRecords(a, b) {
   const aLocal = isLocal(a), bLocal = isLocal(b);
   if (aLocal !== bLocal) return aLocal ? 1 : -1;
+  const aHasReport = Boolean(a?.reportingMeta?.occurredAt);
+  const bHasReport = Boolean(b?.reportingMeta?.occurredAt);
+  if (aHasReport || bHasReport) {
+    const aTime = Date.parse(a?.reportingMeta?.occurredAt || a?.createdAt);
+    const bTime = Date.parse(b?.reportingMeta?.occurredAt || b?.createdAt);
+    if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+      return aTime - bTime;
+    }
+  }
   const aId = idOf(a._id), bId = idOf(b._id);
   if (isServerId(aId) && isServerId(bId)) return aId.toLowerCase().localeCompare(bId.toLowerCase());
   const aTime = Date.parse(a.createdAt), bTime = Date.parse(b.createdAt);

@@ -253,7 +253,7 @@ export default function MessageList({
     } else if (selectedMessageIds.size > 1) {
       const selectedMessages = messages
         .filter(m => selectedMessageIds.has(m._id))
-        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+        .sort((a, b) => new Date(a.reportingMeta?.occurredAt || a.createdAt) - new Date(b.reportingMeta?.occurredAt || b.createdAt));
       setForwardTarget({ messages: selectedMessages });
     } else {
       const selectedMessages = messages.filter(m => selectedMessageIds.has(m._id));
@@ -353,7 +353,7 @@ export default function MessageList({
 
     for (let i = 0; i < huddleMessages.length; i++) {
       const msg = huddleMessages[i];
-      const d = new Date(msg.createdAt);
+      const d = new Date(msg.reportingMeta?.occurredAt || msg.createdAt);
       const label = formatDateLabel(d);
 
       let separatorJustInserted = false;
@@ -388,7 +388,7 @@ export default function MessageList({
       const nextMsgRaw = i < huddleMessages.length - 1 ? huddleMessages[i + 1] : null;
       const nextWillHaveSeparator =
         nextMsgRaw &&
-        (formatDateLabel(new Date(nextMsgRaw.createdAt)) !== label ||
+        (formatDateLabel(new Date(nextMsgRaw.reportingMeta?.occurredAt || nextMsgRaw.createdAt)) !== label ||
           (!insertedUnreadMarker &&
             computedUnreadCount > 0 &&
             i + 1 === firstUnreadMsgIndex));

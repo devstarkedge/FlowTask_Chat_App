@@ -17,7 +17,7 @@ import AutoActivityMessage from "./AutoActivityMessage";
 import { getHuddleTimeline } from "../huddles/huddleTimeline";
 import { useHuddleStore } from "../../stores/huddleStore";
 import ForwardMessageModal from "./ForwardMessageModal";
-import { MessageCircle, ChevronDown, Forward, ArrowUp, X } from "lucide-react";
+import { MessageCircle, ChevronDown, Forward, ArrowUp, ArrowDown, X } from "lucide-react";
 import { Virtuoso } from "react-virtuoso";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getChannelPath, getDMPath } from "../../utils/chatRoutes";
@@ -273,6 +273,8 @@ export default function MessageList({
     hasNavigatedToUnreadRef.current = false;
     consumedScrollToUnreadRequestRef.current =
       useChatStore.getState().scrollToUnreadRequestByChannel?.[channelId] || 0;
+    visibleRangeRef.current = { startIndex: -1, endIndex: -1 };
+    setUnreadDirection("above");
     clearSelection();
   }, [channelId, clearSelection]);
 
@@ -440,26 +442,42 @@ export default function MessageList({
     return flattened;
   }, [huddleTimeline, initialUnreadCount, currentUserId, hasMore, channel, workspaceId]);
 
-  const hasUnreadSeparator = useMemo(
-    () => flattenedItems.some((item) => item.isUnreadSeparator),
+  const unreadSeparatorIndex = useMemo(
+    () => flattenedItems.findIndex((item) => item.isUnreadSeparator),
     [flattenedItems],
   );
+  const hasUnreadSeparator = unreadSeparatorIndex !== -1;
 
   const localScrollerRef = useRef(null);
   const [scrollerNode, setScrollerNode] = useState(null);
   const [isUnreadDividerVisible, setIsUnreadDividerVisible] = useState(false);
   const [hasCheckedDividerVisibility, setHasCheckedDividerVisibility] = useState(false);
+  const [unreadDirection, setUnreadDirection] = useState("above");
+  const visibleRangeRef = useRef({ startIndex: -1, endIndex: -1 });
+  const unreadIndexTrackingRef = useRef({ unreadSeparatorIndex: -1, virtuosoFirstItemIndex: 0 });
 
   const checkUnreadDividerVisibility = useCallback(() => {
     const scroller = localScrollerRef.current;
     if (!scroller || !hasUnreadSeparator || channelUnreadCount <= 0) {
       setIsUnreadDividerVisible(false);
+      setUnreadDirection("above");
       setHasCheckedDividerVisibility(true);
       return;
     }
     const sepEl = scroller.querySelector('[data-message-id="unread-separator"]');
     if (!sepEl) {
       setIsUnreadDividerVisible(false);
+      const { unreadSeparatorIndex: sepIdx, virtuosoFirstItemIndex: firstIdx } =
+        unreadIndexTrackingRef.current;
+      const { startIndex, endIndex } = visibleRangeRef.current;
+      if (sepIdx >= 0 && startIndex >= 0 && endIndex >= 0) {
+        const targetVirtuosoIdx = firstIdx + sepIdx;
+        if (endIndex < targetVirtuosoIdx) {
+          setUnreadDirection("below");
+        } else if (startIndex > targetVirtuosoIdx) {
+          setUnreadDirection("above");
+        }
+      }
       return;
     }
     const scrollerRect = scroller.getBoundingClientRect();
@@ -471,8 +489,23 @@ export default function MessageList({
     }
     const visible = sepRect.top >= scrollerRect.top - 8 && sepRect.bottom <= scrollerRect.bottom + 8;
     setIsUnreadDividerVisible(visible);
+    if (!visible) {
+      if (sepRect.bottom > scrollerRect.bottom + 8) {
+        setUnreadDirection("below");
+      } else if (sepRect.top < scrollerRect.top - 8) {
+        setUnreadDirection("above");
+      }
+    }
     setHasCheckedDividerVisibility(true);
   }, [hasUnreadSeparator, channelUnreadCount]);
+
+  const handleRangeChanged = useCallback(
+    (range) => {
+      visibleRangeRef.current = range;
+      checkUnreadDividerVisibility();
+    },
+    [checkUnreadDividerVisibility],
+  );
 
   useLayoutEffect(() => {
     setHasCheckedDividerVisibility(false);
@@ -499,11 +532,18 @@ export default function MessageList({
               const scrollerRect = scroller.getBoundingClientRect();
               const sepRect = entry.boundingClientRect;
               if (scrollerRect.height > 0 && sepRect.height > 0) {
-                setIsUnreadDividerVisible(
+                const isVisible =
                   entry.isIntersecting &&
                   sepRect.top >= scrollerRect.top - 8 &&
-                  sepRect.bottom <= scrollerRect.bottom + 8
-                );
+                  sepRect.bottom <= scrollerRect.bottom + 8;
+                setIsUnreadDividerVisible(isVisible);
+                if (!isVisible) {
+                  if (sepRect.bottom > scrollerRect.bottom + 8) {
+                    setUnreadDirection("below");
+                  } else if (sepRect.top < scrollerRect.top - 8) {
+                    setUnreadDirection("above");
+                  }
+                }
                 setHasCheckedDividerVisibility(true);
               }
             },
@@ -739,6 +779,7 @@ export default function MessageList({
     firstItemIndexTrackerRef.current = nextTracker;
     return nextTracker.firstItemIndex;
   }, [channelId, firstMessageId, flattenedItems]);
+  unreadIndexTrackingRef.current = { unreadSeparatorIndex, virtuosoFirstItemIndex };
 
   // ─── Auto-scroll to message when editing begins ─────────────────────────────
   useEffect(() => {
@@ -853,7 +894,7 @@ export default function MessageList({
           firstItemIndex={virtuosoFirstItemIndex}
           initialTopMostItemIndex={initialTopMostItemIndex}
           startReached={handleStartReached}
-          rangeChanged={checkUnreadDividerVisibility}
+          rangeChanged={handleRangeChanged}
           alignToBottom={true}
           increaseViewportBy={{ top: 300, bottom: 150 }}
           followOutput={followOutput}
@@ -1067,7 +1108,11 @@ export default function MessageList({
                 cursor: "pointer",
               }}
             >
-              <ArrowUp size={13} strokeWidth={2.5} />
+              {unreadDirection === "below" ? (
+                <ArrowDown size={13} strokeWidth={2.5} data-testid="unread-pill-arrow-down" />
+              ) : (
+                <ArrowUp size={13} strokeWidth={2.5} data-testid="unread-pill-arrow-up" />
+              )}
               <span>
                 {channelUnreadCount === 1
                   ? "1 new message"
